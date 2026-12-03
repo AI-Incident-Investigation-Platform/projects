@@ -5,6 +5,7 @@ from src.core.di.db import DbProvider
 from src.core.di.health import HealthProvider
 from src.core.di.projects import ProjectsProvider
 from src.core.di.rabbitmq import RabbitmqProvider
+from src.core.di.s3 import S3Provider
 from src.core.di.security import SecurityProvider
 from src.core.di.users import UsersProvider
 
@@ -16,6 +17,7 @@ __all__ = [
     "HealthProvider",
     "ProjectsProvider",
     "RabbitmqProvider",
+    "S3Provider",
     "SecurityProvider",
     "UsersProvider",
 ]

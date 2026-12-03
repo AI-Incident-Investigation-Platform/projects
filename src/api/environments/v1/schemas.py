@@ -42,4 +42,7 @@ class EnvironmentResponse(BaseModel):
 
 class EnvironmentsPageResponse(BaseModel):
     items: list[EnvironmentResponse]
-    next_cursor: str | None
+    page: int
+    per_page: int
+    total: int
+    pages: int

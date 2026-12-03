@@ -7,6 +7,7 @@ from uuid import UUID, uuid7
 
 import aio_pika
 import pytest
+from aiip_kit.outbox.relay import OutboxRelay
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from redis.asyncio import Redis
@@ -66,17 +67,25 @@ class Mailbox:
     """Очередь теста на месте сервиса email: забирает задачи на письма."""
 
     def __init__(
-        self, connection: aio_pika.abc.AbstractConnection, queue: aio_pika.abc.AbstractQueue
+        self,
+        connection: aio_pika.abc.AbstractConnection,
+        queue: aio_pika.abc.AbstractQueue,
+        relay: OutboxRelay,
     ) -> None:
         self._connection = connection
         self._queue = queue
+        self._relay = relay
 
     async def next_letter(self, timeout: float = 5) -> dict[str, Any]:
         deadline = asyncio.get_running_loop().time() + timeout
         while True:
+            # lifespan в ASGITransport не запускается, поэтому relay крутим вручную
+            await self._relay.run_once()
             message = await self._queue.get(no_ack=True, fail=False)
             if message is not None:
                 body: dict[str, Any] = json.loads(message.body)
+                if body.get("type") == "letter.send":
+                    return body["data"]
                 return body
             if asyncio.get_running_loop().time() > deadline:
                 raise TimeoutError("projects не поставил письмо в очередь")
@@ -101,7 +110,7 @@ async def mailbox(app: FastAPI) -> AsyncIterator[Mailbox]:
     )
     queue = await channel.declare_queue(exclusive=True)
     await queue.bind(exchange, routing_key=cfg.email.transactional_routing_key)
-    box = Mailbox(connection, queue)
+    box = Mailbox(connection, queue, await container.get(OutboxRelay))
     yield box
     await box.close()
 

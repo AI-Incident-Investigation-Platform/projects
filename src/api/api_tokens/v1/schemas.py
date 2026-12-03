@@ -10,7 +10,7 @@ class ApiTokenCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(min_length=1, max_length=120)
-    environment_id: UUID | None = None
+    environment_id: UUID
     scopes: list[TokenScope] = Field(
         default_factory=lambda: list(TokenScope), min_length=1, max_length=len(TokenScope)
     )
@@ -38,4 +38,7 @@ class ApiTokenIssuedResponse(BaseModel):
 
 class ApiTokensPageResponse(BaseModel):
     items: list[ApiTokenResponse]
-    next_cursor: str | None
+    page: int
+    per_page: int
+    total: int
+    pages: int

@@ -26,13 +26,20 @@ async def list_api_tokens(
     project_id: UUID,
     service: FromDishka[ApiTokenService],
     current_user: FromDishka[CurrentUser],
-    cursor: str | None = None,
-    limit: Annotated[int, Query(ge=1, le=cfg.pagination.max_limit)] = cfg.pagination.default_limit,
+    page: Annotated[int, Query(ge=1)] = 1,
+    per_page: Annotated[int, Query(ge=1, le=cfg.pagination.max_limit)] = (
+        cfg.pagination.default_limit
+    ),
 ) -> ApiTokensPageResponse:
-    page = await service.list_tokens(current_user, project_id, cursor, limit)
+    result = await service.list_tokens(current_user, project_id, page, per_page)
     return ApiTokensPageResponse(
-        items=[ApiTokenResponse.model_validate(item, from_attributes=True) for item in page.items],
-        next_cursor=page.next_cursor,
+        items=[
+            ApiTokenResponse.model_validate(item, from_attributes=True) for item in result.items
+        ],
+        page=result.page,
+        per_page=result.per_page,
+        total=result.total,
+        pages=result.pages,
     )
 
 

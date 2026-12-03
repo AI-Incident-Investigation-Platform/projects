@@ -12,17 +12,19 @@ class ApiTokenRepository(BaseRepository[ApiToken]):
     model = ApiToken
 
     async def list_for_project(
-        self, project_id: UUID, after: UUID | None, limit: int
-    ) -> Sequence[ApiToken]:
+        self, project_id: UUID, page: int, per_page: int
+    ) -> tuple[Sequence[ApiToken], int]:
+        total = await self._session.scalar(
+            select(func.count(ApiToken.id)).where(ApiToken.project_id == project_id)
+        )
         query = (
             select(ApiToken)
             .where(ApiToken.project_id == project_id)
             .order_by(ApiToken.id)
-            .limit(limit)
+            .offset((page - 1) * per_page)
+            .limit(per_page)
         )
-        if after is not None:
-            query = query.where(ApiToken.id > after)
-        return (await self._session.scalars(query)).all()
+        return (await self._session.scalars(query)).all(), total or 0
 
     async def get_in_project(self, project_id: UUID, token_id: UUID) -> ApiToken | None:
         return await self._session.scalar(

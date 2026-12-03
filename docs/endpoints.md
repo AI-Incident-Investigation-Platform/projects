@@ -25,33 +25,45 @@ Gateway ограничивает сервис: 50 запросов/с, burst 100
 
 | Метод и путь | Право | Вход | Ответ |
 |---|---|---|---|
-| `GET /api/v1/projects` | участник | `cursor`, `limit` (1–200, 50) | `200` `{items: [Project], next_cursor}` — проекты, где пользователь участник |
+| `GET /api/v1/projects` | участник | `page`, `per_page` (1–200, 50) | `200` `{items: [Project], page, per_page, total, pages}` — проекты, где пользователь участник |
 | `POST /api/v1/projects` | любой вошедший | `{name, slug, description?}` | `201` `Project`; создатель — owner |
 | `GET /api/v1/projects/{project_id}` | `project.read` | — | `200` `Project` |
 | `PATCH /api/v1/projects/{project_id}` | `project.manage` | `{name?, slug?, description?}` | `200` `Project` |
-| `GET /api/v1/projects/{project_id}/environments` | `project.read` | `cursor`, `limit` | `200` `{items: [Environment], next_cursor}` |
+| `PUT /api/v1/projects/{project_id}/avatar` | `project.manage` | тело — изображение | `204`; старая картинка удаляется |
+| `DELETE /api/v1/projects/{project_id}/avatar` | `project.manage` | — | `204` |
+| `GET /api/v1/projects/{project_id}/avatar` | `project.read` | — | `200` изображение; аватара нет — `404` |
+| `GET /api/v1/projects/{project_id}/environments` | `project.read` | `page`, `per_page` | `200` `{items: [Environment], page, per_page, total, pages}` |
 | `POST /api/v1/projects/{project_id}/environments` | `project.manage` | `{name, slug, is_production?}` | `201` `Environment` |
 | `PATCH /api/v1/environments/{environment_id}` | `project.manage` | `{name?, slug?, is_production?}` | `200` `Environment` |
-| `GET /api/v1/projects/{project_id}/services` | `project.read` | `environment_id`, `cursor`, `limit` | `200` `{items: [Service], next_cursor}` |
+| `GET /api/v1/projects/{project_id}/services` | `project.read` | `environment_id?`, `page`, `per_page` | `200` `{items: [Service], page, per_page, total, pages}` |
 | `POST /api/v1/projects/{project_id}/services` | `project.manage` | `ServiceWrite` | `201` `Service` |
 | `GET /api/v1/services/{service_id}` | `project.read` | — | `200` `Service` |
 | `PATCH /api/v1/services/{service_id}` | `project.manage` | поля `ServiceWrite`, все необязательны | `200` `Service` |
-| `GET /api/v1/projects/{project_id}/api-tokens` | `api_token.manage` | `cursor`, `limit` | `200` `{items: [ApiToken], next_cursor}`, отозванные тоже |
-| `POST /api/v1/projects/{project_id}/api-tokens` | `api_token.manage` | `{name, environment_id?, scopes?, expires_at?}` | `201` `{token: ApiToken, secret}`, `Cache-Control: no-store` |
+| `GET /api/v1/services/{service_id}/dependencies` | `project.read` | — | `200` `{items: [Dependency]}` |
+| `PUT /api/v1/services/{service_id}/dependencies/{to_service_id}` | `project.manage` | `{kind?}` | `204`; связать можно только два сервиса одного проекта |
+| `DELETE /api/v1/services/{service_id}/dependencies/{to_service_id}` | `project.manage` | — | `204` |
+| `GET /api/v1/services/{service_id}/health` | `project.read` | — | `200` `ServiceHealth`; пишется из `service.health_changed`, без свежих наблюдений — `unknown` |
+| `GET /api/v1/projects/{project_id}/topology` | `project.read` | `environment_id` | `200` `Topology` |
+| `GET /api/v1/projects/{project_id}/deployments` | `project.read` | `environment_id?`, `service_id?`, `page`, `per_page` | `200` `{items: [Deployment], page, per_page, total, pages}`, по времени выкатки, свежие сверху |
+| `GET /api/v1/services/{service_id}/deployments` | `project.read` | `page`, `per_page` | `200` `{items: [Deployment], page, per_page, total, pages}` |
+| `GET /api/v1/deployments/{deployment_id}` | `project.read` | — | `200` `Deployment`; нет доступа или нет выкатки — `404` |
+| `GET /api/v1/projects/{project_id}/api-tokens` | `api_token.manage` | `page`, `per_page` | `200` `{items: [ApiToken], page, per_page, total, pages}`, отозванные тоже |
+| `POST /api/v1/projects/{project_id}/api-tokens` | `api_token.manage` | `{name, environment_id, scopes?, expires_at?}` | `201` `{token: ApiToken, secret}`, `Cache-Control: no-store`; отсутствующее или чужое окружение — `422` |
 | `DELETE /api/v1/projects/{project_id}/api-tokens/{token_id}` | `api_token.manage` | — | `204`; повторный отзыв — тоже `204` |
 | `GET /api/v1/projects/{project_id}/members` | `project.read` | — | `200` `{items: [Member]}` |
 | `PATCH /api/v1/projects/{project_id}/members/{user_id}` | `member.manage` | `{role}` | `200` `Member` |
 | `DELETE /api/v1/projects/{project_id}/members/{user_id}` | `member.manage`; свой id — любой участник | — | `204`; свой id — выход из проекта |
 | `GET /api/v1/projects/{project_id}/roles` | `project.read` | — | `200` `{items: [Role]}`, от широкой роли к узкой |
+| `GET /api/v1/projects/{project_id}/my-permissions` | `project.read` | — | `200` `{role, permissions, acl_version}` |
+| `POST /api/v1/projects/{project_id}/transfer` | `ownership.manage` | `{new_owner_user_id}` | `204`; бывший owner — admin |
 | `GET /api/v1/projects/{project_id}/invitations` | `member.manage` | — | `200` `{items: [Invitation]}` — ждущие |
-| `POST /api/v1/projects/{project_id}/invitations` | `member.manage` | `{user_id, role}` | `201` `Invitation`, письмо приглашённому |
+| `POST /api/v1/projects/{project_id}/invitations` | `member.manage` | `{user_id, role}` | `201` `Invitation`; задача письма записана в outbox вместе с приглашением, доставка асинхронная |
 | `DELETE /api/v1/projects/{project_id}/invitations/{invitation_id}` | `member.manage` | — | `204`; приглашение с ответом не меняется |
 | `GET /api/v1/invitations` | вошедший | — | `200` `{items: [Invitation]}` — ждущие приглашения ему |
 | `POST /api/v1/invitations/{invitation_id}/accept` | приглашённый | — | `200` `Invitation`; повтор — тот же ответ |
 | `POST /api/v1/invitations/{invitation_id}/decline` | приглашённый | — | `204`; повтор — тоже `204` |
 
-- `Project` — `{id, name, slug, description, created_at, archived_at}`;
-  `archived_at` пока всегда `null`: архивации нет.
+- `Project` — `{id, name, slug, description, created_at}`.
 - `Environment` — `{id, project_id, name, slug, is_production}`.
 - `Service` — `{id, project_id, environment_id, name, external_names,
   description, repository_url, health_url, created_at}`.
@@ -84,8 +96,9 @@ Gateway ограничивает сервис: 50 запросов/с, burst 100
 - `PATCH` меняет только присланные поля, остальные остаются прежними.
   `null` очищает `repository_url` и `health_url` сервиса; у остальных
   полей `null` — `422`.
-- Списки — по курсору: порядок — время создания, `next_cursor` — `null` на
-  последней странице.
+- Списки — постранично, как в filmvault: `page`/`per_page` в запросе,
+  `page`, `per_page`, `total`, `pages` в ответе. Страница за пределами —
+  пустой `items` при верном `total`. Порядок — время создания.
 
 ## Служебные
 
@@ -95,6 +108,9 @@ Gateway ограничивает сервис: 50 запросов/с, burst 100
 | `GET /ready` | kubelet: readiness | `200`, если доступны Postgres и Dragonfly; иначе `503` |
 | `GET /metrics` | Alloy | метрики Prometheus |
 | `GET /internal/v1/api-tokens/{sha256}` | `ingest` при промахе токена в Dragonfly (`aiip-kit`, `DragonflyApiTokenReader`) | `200` — снимок токена по `backend/decisions.md`, пункт 2, `Cache-Control: no-store`, заодно в Dragonfly; неизвестный digest — `404 api_token.unknown` и отрицательная запись на секунду. Scope `projects.tokens.read` |
+| `GET /internal/v1/projects/{project_id}/catalog` | `integrations`, MCP (`aiip-kit`) | `200` — сервисы проекта с `external_names` и связями; `Cache-Control: no-store`. Scope `projects.catalog.read` |
+| `GET /internal/v1/projects/{project_id}/investigation-context` | `incidents`, MCP (`aiip-kit`) | `200` — сервисы и выкатки за окно времени (`from`/`to`, `service_id` повторяется), выкатки с `commit_sha` и без `source_url`; `Cache-Control: no-store`. Scope `projects.config.read` |
+| `GET /internal/v1/ingest/receipts/{receipt_id}` | `incidents` — публичный путь квитанций `/api/v1/ingest/receipts/{id}` | `200` `{receipt_id, project_id, status: "stored"|"duplicate"|"rejected", created_at}`; неизвестная — `404 receipt.not_found`. Scope `projects.receipts.read` |
 | `GET /internal/v1/acl?project_id=&user_id=` | любой сервис при промахе прав в Dragonfly (`aiip-kit`, `HttpAclSource`) | `200` — снимок прав по `backend/decisions.md`, пункт 1, `Cache-Control: no-store`; заодно кладёт его в Dragonfly. Не участник — `member` и `role` равны `null`, неизвестный проект — `project_state: "missing"` |
 
 `/internal` требует служебный токен `auth` (`Authorization: Bearer`,
@@ -123,11 +139,14 @@ request_id, details?}}`; `request_id` — `trace_id` запроса, он же �
 | `environment.slug_taken` | 409 | `slug` окружения в проекте занят |
 | `service.name_taken` | 409 | имя сервиса в окружении занято |
 | `service.environment_invalid` | 422 | окружения нет в этом проекте; `details.environment_id` |
+| `service.dependency_invalid` | 422 | связь сервиса с самим собой или с сервисом другого проекта |
+| `deployment.not_found` | 404 | выкатки нет или пользователь не участник проекта |
 | `api_token.environment_invalid` | 422 | окружения нет в этом проекте; `details.environment_id` |
 | `api_token.expiry_invalid` | 422 | `expires_at` не в будущем |
 | `access.role_not_grantable` | 403 | роль участника или назначаемая роль шире прав назначающего; `details.role` |
 | `member.not_found` | 404 | участника нет в проекте |
 | `member.own_role` | 422 | попытка сменить свою роль |
+| `member.owner_transfer_required` | 422 | попытка назначить роль owner через смену роли; владельца назначают только передачей |
 | `member.role_invalid` | 422 | роли с таким ключом нет |
 | `member.last_owner` | 422 | снятие или исключение последнего owner'а |
 | `invitation.not_found` | 404 | приглашения нет в проекте или оно не текущему пользователю |
@@ -136,9 +155,9 @@ request_id, details?}}`; `request_id` — `trace_id` запроса, он же �
 | `invitation.already_member` | 409 | пользователь уже участник |
 | `invitation.user_invalid` | 422 | пользователя нет в `users`; `details.user_id` |
 | `invitation.role_invalid` | 422 | роли с таким ключом нет |
+| `invitation.owner_transfer_required` | 422 | попытка пригласить с ролью owner; владельца назначают только передачей |
 | `users.unavailable`, `users.bad_response` | 503, 502 | `users` недоступен или ответил не по контракту; приглашение не создано |
 | `request.invalid` | 422 | тело или параметры не прошли валидацию, поля — в `details.errors` |
-| `request.invalid_cursor` | 422 | курсор страницы испорчен |
 | `auth.unavailable`, `auth.bad_response` | 503, 502 | ключ токена неизвестен, а JWKS `auth` не получить |
 | `db.unavailable`, `cache.unavailable` | 503 | Postgres или Dragonfly недоступны |
 | `service.overloaded` | 503 | под перегружен; заголовок `Retry-After` |

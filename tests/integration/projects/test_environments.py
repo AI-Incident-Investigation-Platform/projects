@@ -32,7 +32,13 @@ async def test_manager_creates_lists_and_updates_environments(
     assert updated.json()["name"] == "Prod"
     assert updated.json()["slug"] == "prod"
     assert updated.json()["is_production"] is True
-    assert listed.json() == {"items": [updated.json()], "next_cursor": None}
+    assert listed.json() == {
+        "items": [updated.json()],
+        "page": 1,
+        "per_page": 50,
+        "total": 1,
+        "pages": 1,
+    }
 
 
 @pytest.mark.case(id="ENV-002")

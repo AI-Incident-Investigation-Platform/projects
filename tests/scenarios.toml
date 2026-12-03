@@ -168,7 +168,7 @@ domain = "projects"
 
 [[scenario]]
 id = "PROJ-002"
-title = "Список проектов — только свои, постранично по курсору"
+title = "Список проектов — только свои, постранично"
 layer = "integration"
 domain = "projects"
 
@@ -198,7 +198,7 @@ domain = "projects"
 
 [[scenario]]
 id = "PROJ-007"
-title = "Испорченный курсор — 422 request.invalid_cursor"
+title = "Страница за пределами списка — пустые items и верный total"
 layer = "integration"
 domain = "projects"
 
@@ -275,6 +275,60 @@ layer = "integration"
 domain = "projects"
 
 [[scenario]]
+id = "MEMBER-010"
+title = "Мои права отдают роль, права и версию ACL только участнику проекта"
+layer = "integration"
+domain = "projects"
+
+[[scenario]]
+id = "MEMBER-011"
+title = "Передача владения назначает нового owner'а, бывший owner становится admin"
+layer = "integration"
+domain = "projects"
+
+[[scenario]]
+id = "MEMBER-012"
+title = "Передавать владение может только owner; себе — нельзя"
+layer = "integration"
+domain = "projects"
+
+[[scenario]]
+id = "MEMBER-013"
+title = "Владельца нельзя назначить ролью или приглашением — только передачей владения"
+layer = "integration"
+domain = "projects"
+
+[[scenario]]
+id = "CATALOG-001"
+title = "Связи сервисов сохраняются, проверяются на тот же проект и публикуют catalog.changed"
+layer = "integration"
+domain = "projects"
+
+[[scenario]]
+id = "CATALOG-002"
+title = "Внутренний каталог отдаёт сервисы с external_names и связями по служебному токену"
+layer = "integration"
+domain = "projects"
+
+[[scenario]]
+id = "CATALOG-003"
+title = "Топология отдаёт наблюдаемые рёбра и unknown-здоровье без свежих наблюдений"
+layer = "integration"
+domain = "projects"
+
+[[scenario]]
+id = "CATALOG-004"
+title = "service.health_changed обновляет здоровье своего сервиса и не перетирает свежее наблюдение"
+layer = "integration"
+domain = "projects"
+
+[[scenario]]
+id = "CATALOG-005"
+title = "Просроченное наблюдение здоровья сервиса отдаётся как unknown"
+layer = "integration"
+domain = "projects"
+
+[[scenario]]
 id = "INVITE-001"
 title = "Приглашённый получает письмо, видит приглашение во входящих и становится участником, приняв его; повторное принятие безопасно"
 layer = "integration"
@@ -337,5 +391,56 @@ domain = "projects"
 [[scenario]]
 id = "INGEST-TOKEN-003"
 title = "token.used сдвигает last_used_at только вперёд; повтор и опоздавшая пачка ничего не портят"
+layer = "integration"
+domain = "projects"
+
+[[scenario]]
+id = "PROJECTS-EVENTS-001"
+title = "Фактические изменения проекта, приглашения и членства записывают события в outbox"
+layer = "integration"
+domain = "projects"
+
+[[scenario]]
+id = "PROJECTS-EVENTS-002"
+title = "Relay повторяет отправку события с тем же идентификатором и телом"
+layer = "integration"
+domain = "projects"
+
+[[scenario]]
+id = "PROJECTS-EVENTS-003"
+title = "Право document.write есть только у owner, admin и developer"
+layer = "integration"
+domain = "projects"
+[[scenario]]
+id = "PROJECTS-DEPLOYMENTS-001"
+title = "Команда ingest сохраняет выкатку один раз, контекст ограничен проектом, средой и окном"
+layer = "integration"
+domain = "projects"
+
+[[scenario]]
+id = "PROJECTS-DEPLOYMENTS-002"
+title = "Выкатки читаются через API проекта и сервиса: фильтры, страницы, деталь, чужой проект — 404"
+layer = "integration"
+domain = "projects"
+[[scenario]]
+id = "PROJECTS-DEPLOYMENTS-003"
+title = "Квитанция показывает итог обработки факта: stored и duplicate, неизвестная — 404"
+layer = "integration"
+domain = "projects"
+
+[[scenario]]
+id = "PROJECTS-DELETION-002"
+title = "Квитанция удаления живёт 7 дней после завершения и затем забывается"
+layer = "integration"
+domain = "projects"
+
+[[scenario]]
+id = "PROJECTS-CONFIG-001"
+title = "Изменения правил и бюджетов атомарно создают неизменяемые снимки и события"
+layer = "integration"
+domain = "projects"
+[[scenario]]
+id = "PROJECTS-DELETION-001"
+title = "Проект остаётся в удалении до подтверждений всех участников нужной версии"
 layer = "integration"
 domain = "projects"

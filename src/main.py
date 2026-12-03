@@ -2,9 +2,10 @@ import asyncio
 import gc
 import logging
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 import uvicorn
+from aiip_kit.outbox.relay import OutboxRelay
 from dishka import make_async_container
 from dishka.integrations.fastapi import FastapiProvider
 from dishka.integrations.fastapi import setup_dishka as setup_fastapi_dishka
@@ -26,6 +27,7 @@ from src.core.di import (
     HealthProvider,
     ProjectsProvider,
     RabbitmqProvider,
+    S3Provider,
     SecurityProvider,
     UsersProvider,
 )
@@ -34,7 +36,7 @@ from src.core.metrics import MetricsMiddleware
 from src.core.middleware import RequestLoggingMiddleware
 from src.core.security.origin import OriginMiddleware
 from src.core.tracing import setup_tracing, shutdown_tracing
-from src.worker.runner import run_consumers
+from src.worker.runner import run_cleanup_maintenance, run_consumers
 
 log = logging.getLogger(__name__)
 
@@ -45,6 +47,7 @@ container = make_async_container(
     CacheProvider(),
     AuthProvider(),
     SecurityProvider(),
+    S3Provider(),
     HealthProvider(),
     ProjectsProvider(),
     RabbitmqProvider(),
@@ -62,20 +65,31 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         )
         raise ConfigIncompleteError({"missing_settings": missing})
     consumers: asyncio.Task[None] | None = None
+    relay: asyncio.Task[None] | None = None
+    cleanup: asyncio.Task[None] | None = None
+    stop = asyncio.Event()
     try:
         # объекты старта (модули, модели, DI) — в постоянное поколение: полная сборка мусора
         # перестаёт их обходить, паузы event loop под нагрузкой — ~20 мс вместо ~150
         gc.collect()
         gc.freeze()
-        stop = asyncio.Event()
+        event_relay = await container.get(OutboxRelay)
+        relay = asyncio.create_task(event_relay.run(stop))
         consumers = asyncio.create_task(run_consumers(container, stop))
+        cleanup = asyncio.create_task(run_cleanup_maintenance(container, stop))
         log.info("Сервис готов принимать запросы", extra={"event": "service.started"})
         yield
     finally:
         log.info("Сервис останавливается", extra={"event": "service.stopping"})
+        stop.set()
+        if relay is not None:
+            # Незавершённую отправку другой pod повторит после истечения lease.
+            with suppress(TimeoutError):
+                await asyncio.wait_for(relay, cfg.rabbitmq.publish_timeout_seconds)
         if consumers is not None:
-            stop.set()
             await consumers
+        if cleanup is not None:
+            await cleanup
         await container.close()
         shutdown_tracing()
         log.info("Сервис остановлен", extra={"event": "service.stopped"})

@@ -20,6 +20,7 @@ from src.main import container
 from src.worker.token_usage.consumer import TOKEN_USED, TokenUsageConsumer
 from tests.integration.conftest import SignIn
 from tests.integration.projects.test_projects import create_project
+from tests.integration.projects.test_services import create_environment
 from tests.support.tokens import issue_service_token
 
 
@@ -44,9 +45,10 @@ async def cached(token_hash: str) -> dict:
 async def issue(client: AsyncClient, sign_in: SignIn) -> tuple[dict, dict, dict[str, str]]:
     owner = await sign_in()
     project = await create_project(client, owner.headers, "shop")
+    environment = await create_environment(client, owner.headers, project["id"], "prod")
     issued = await client.post(
         f"/api/v1/projects/{project['id']}/api-tokens",
-        json={"name": "Alertmanager"},
+        json={"name": "Alertmanager", "environment_id": environment["id"]},
         headers=owner.headers,
     )
     assert issued.status_code == 201

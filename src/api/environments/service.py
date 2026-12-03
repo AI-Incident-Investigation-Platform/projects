@@ -1,7 +1,11 @@
 from uuid import UUID
 
 from src.api.environments.dto import EnvironmentChanges, EnvironmentInput
-from src.api.exc.environments import EnvironmentNotFoundError, EnvironmentSlugTakenError
+from src.api.exc.environments import (
+    EnvironmentHasServicesError,
+    EnvironmentNotFoundError,
+    EnvironmentSlugTakenError,
+)
 from src.core.access.exc import ProjectNotFoundError
 from src.core.access.service import ProjectAccess
 from src.core.db.dto.environment import EnvironmentDTO
@@ -19,13 +23,11 @@ class EnvironmentService:
         self._access = access
 
     async def list_environments(
-        self, current_user: CurrentUser, project_id: UUID, cursor: str | None, limit: int
+        self, current_user: CurrentUser, project_id: UUID, page: int, per_page: int
     ) -> Page[EnvironmentDTO]:
         await self._access.require(project_id, current_user, Permission.PROJECT_READ)
-        rows = await self._uow.environments.list_for_project(
-            project_id, Page.decode_cursor(cursor), limit + 1
-        )
-        return Page.from_rows(rows, limit, EnvironmentDTO.from_orm)
+        rows, total = await self._uow.environments.list_for_project(project_id, page, per_page)
+        return Page.from_rows(rows, page, per_page, total, EnvironmentDTO.from_orm)
 
     async def create_environment(
         self, current_user: CurrentUser, project_id: UUID, data: EnvironmentInput
@@ -64,6 +66,21 @@ class EnvironmentService:
         await self._flush_unique_slug(environment.slug)
         await self._uow.commit()
         return EnvironmentDTO.from_orm(environment)
+
+    async def delete_environment(self, current_user: CurrentUser, environment_id: UUID) -> None:
+        environment = await self._uow.environments.get_by_id(environment_id)
+        if environment is None:
+            raise EnvironmentNotFoundError({"environment_id": str(environment_id)})
+        try:
+            await self._access.require(
+                environment.project_id, current_user, Permission.PROJECT_MANAGE
+            )
+        except ProjectNotFoundError as exc:
+            raise EnvironmentNotFoundError({"environment_id": str(environment_id)}) from exc
+        if await self._uow.services.has_services(environment_id):
+            raise EnvironmentHasServicesError({"environment_id": str(environment_id)})
+        await self._uow.environments.delete(environment)
+        await self._uow.commit()
 
     async def _flush_unique_slug(self, slug: str) -> None:
         try:

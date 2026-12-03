@@ -9,7 +9,7 @@ from src.core.db.enums import TokenScope
 @dataclass(frozen=True)
 class ApiTokenInput:
     name: str
-    environment_id: UUID | None
+    environment_id: UUID
     scopes: frozenset[TokenScope]
     expires_at: datetime | None
 

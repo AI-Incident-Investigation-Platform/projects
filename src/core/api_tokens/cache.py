@@ -63,11 +63,13 @@ class ApiTokenCache:
         observed_at_ms = time.time_ns() // 1_000_000
         try:
             async with self._session_maker() as session:
-                token = await UnitOfWork(session).api_tokens.get_by_hash(token_hash)
+                uow = UnitOfWork(session)
+                token = await uow.api_tokens.get_by_hash(token_hash)
+                deletion = await uow.deletions.get_by_id(token.project_id) if token else None
         except DatabaseUnavailableError as exc:
             raise DependencyUnavailableError("postgres") from exc
         snapshot = (
-            self._snapshot(token, observed_at_ms)
+            self._snapshot(token, observed_at_ms, deletion.lifecycle_version if deletion else None)
             if token is not None
             else {
                 "state": "unknown",
@@ -99,10 +101,12 @@ class ApiTokenCache:
             )
 
     @staticmethod
-    def _snapshot(token: ApiToken, observed_at_ms: int) -> dict[str, Any]:
+    def _snapshot(
+        token: ApiToken, observed_at_ms: int, deletion_version: int | None = None
+    ) -> dict[str, Any]:
         fresh_until_ms = observed_at_ms + FRESHNESS_MS
         state = "active"
-        if token.revoked_at is not None:
+        if token.revoked_at is not None or deletion_version is not None:
             state = "revoked"
         elif token.expires_at is not None:
             expires_at_ms = int(token.expires_at.timestamp() * 1000)
@@ -117,8 +121,8 @@ class ApiTokenCache:
             "project_id": str(token.project_id),
             "environment_id": str(token.environment_id) if token.environment_id else None,
             "scopes": sorted(token.scopes),
-            "lifecycle_version": ACTIVE_LIFECYCLE_VERSION,
-            "ver": REVOKED_VERSION if token.revoked_at is not None else ACTIVE_VERSION,
+            "lifecycle_version": deletion_version or ACTIVE_LIFECYCLE_VERSION,
+            "ver": REVOKED_VERSION if state == "revoked" else ACTIVE_VERSION,
             "expires_at": token.expires_at.astimezone(UTC).isoformat()
             if token.expires_at
             else None,

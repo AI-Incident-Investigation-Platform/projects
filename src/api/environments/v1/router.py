@@ -23,15 +23,20 @@ async def list_environments(
     project_id: UUID,
     service: FromDishka[EnvironmentService],
     current_user: FromDishka[CurrentUser],
-    cursor: str | None = None,
-    limit: Annotated[int, Query(ge=1, le=cfg.pagination.max_limit)] = cfg.pagination.default_limit,
+    page: Annotated[int, Query(ge=1)] = 1,
+    per_page: Annotated[int, Query(ge=1, le=cfg.pagination.max_limit)] = (
+        cfg.pagination.default_limit
+    ),
 ) -> EnvironmentsPageResponse:
-    page = await service.list_environments(current_user, project_id, cursor, limit)
+    result = await service.list_environments(current_user, project_id, page, per_page)
     return EnvironmentsPageResponse(
         items=[
-            EnvironmentResponse.model_validate(item, from_attributes=True) for item in page.items
+            EnvironmentResponse.model_validate(item, from_attributes=True) for item in result.items
         ],
-        next_cursor=page.next_cursor,
+        page=result.page,
+        per_page=result.per_page,
+        total=result.total,
+        pages=result.pages,
     )
 
 
@@ -63,3 +68,12 @@ async def update_environment(
         EnvironmentChanges(name=body.name, slug=body.slug, is_production=body.is_production),
     )
     return EnvironmentResponse.model_validate(environment, from_attributes=True)
+
+
+@router.delete("/environments/{environment_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_environment(
+    environment_id: UUID,
+    service: FromDishka[EnvironmentService],
+    current_user: FromDishka[CurrentUser],
+) -> None:
+    await service.delete_environment(current_user, environment_id)

@@ -29,13 +29,11 @@ class ApiTokenService:
         self._cache = cache
 
     async def list_tokens(
-        self, current_user: CurrentUser, project_id: UUID, cursor: str | None, limit: int
+        self, current_user: CurrentUser, project_id: UUID, page: int, per_page: int
     ) -> Page[ApiTokenDTO]:
         await self._access.require(project_id, current_user, Permission.API_TOKEN_MANAGE)
-        rows = await self._uow.api_tokens.list_for_project(
-            project_id, Page.decode_cursor(cursor), limit + 1
-        )
-        return Page.from_rows(rows, limit, ApiTokenDTO.from_orm)
+        rows, total = await self._uow.api_tokens.list_for_project(project_id, page, per_page)
+        return Page.from_rows(rows, page, per_page, total, ApiTokenDTO.from_orm)
 
     async def issue_token(
         self, current_user: CurrentUser, project_id: UUID, data: ApiTokenInput
@@ -43,13 +41,12 @@ class ApiTokenService:
         await self._access.require(project_id, current_user, Permission.API_TOKEN_MANAGE)
         if data.expires_at is not None and data.expires_at <= datetime.now(UTC):
             raise ApiTokenExpiryInvalidError({"project_id": str(project_id)})
-        if data.environment_id is not None:
-            environment = await self._uow.environments.get_by_id(data.environment_id)
-            if environment is None or environment.project_id != project_id:
-                raise ApiTokenEnvironmentInvalidError(
-                    {"project_id": str(project_id), "environment_id": str(data.environment_id)},
-                    {"environment_id": str(data.environment_id)},
-                )
+        environment = await self._uow.environments.get_by_id(data.environment_id)
+        if environment is None or environment.project_id != project_id:
+            raise ApiTokenEnvironmentInvalidError(
+                {"project_id": str(project_id), "environment_id": str(data.environment_id)},
+                {"environment_id": str(data.environment_id)},
+            )
         secret = self._new_secret()
         token = ApiToken(
             project_id=project_id,

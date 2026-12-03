@@ -8,6 +8,10 @@ from aio_pika.exceptions import AMQPError
 from dishka import AsyncContainer
 
 from src.config import cfg
+from src.core.project_deletion import ProjectCleanup
+from src.worker.deployments.consumer import DeploymentConsumer
+from src.worker.integrations.consumer import IntegrationsConsumer
+from src.worker.project_cleanup.consumer import ProjectCleanupConsumer
 from src.worker.token_usage.consumer import TokenUsageConsumer
 
 log = logging.getLogger(__name__)
@@ -28,6 +32,9 @@ async def run_consumers(container: AsyncContainer, stop: asyncio.Event) -> None:
             )
             channel = await connection.channel(publisher_confirms=True)
             await TokenUsageConsumer(container).start(channel)
+            await DeploymentConsumer(container).start(channel)
+            await IntegrationsConsumer(container).start(channel)
+            await ProjectCleanupConsumer(container).start(channel)
         except AMQPError, OSError, TimeoutError:
             if connection is not None:
                 await connection.close()
@@ -41,3 +48,14 @@ async def run_consumers(container: AsyncContainer, stop: asyncio.Event) -> None:
     await stop.wait()
     if connection is not None:
         await connection.close()
+
+
+async def run_cleanup_maintenance(container: AsyncContainer, stop: asyncio.Event) -> None:
+    while not stop.is_set():
+        try:
+            async with container() as scope:
+                await (await scope.get(ProjectCleanup)).maintain()
+        except Exception:
+            log.exception("Не удалось продолжить очистку проектов")
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(stop.wait(), 5)
