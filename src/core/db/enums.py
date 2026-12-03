@@ -1,6 +1,21 @@
 from enum import StrEnum
 
 
+class DeploymentStatus(StrEnum):
+    STARTED = "started"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    ROLLED_BACK = "rolled_back"
+
+
+class ReceiptStatus(StrEnum):
+    """Итог обработки факта, который видит источник по `receipt_id`."""
+
+    STORED = "stored"
+    DUPLICATE = "duplicate"
+    REJECTED = "rejected"
+
+
 class Permission(StrEnum):
     """Права внутри проекта. Код проверяет только их, названия ролей — нигде."""
 
@@ -8,6 +23,7 @@ class Permission(StrEnum):
     REPORT_READ = "report.read"
     INVESTIGATION_RUN = "investigation.run"
     REVIEW_WRITE = "review.write"
+    DOCUMENT_WRITE = "document.write"
     INCIDENT_MANAGE = "incident.manage"
     REPOSITORY_MANAGE = "repository.manage"
     INTEGRATION_MANAGE = "integration.manage"

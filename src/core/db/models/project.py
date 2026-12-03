@@ -17,3 +17,4 @@ class Project(Base):
     archived_at: Mapped[datetime | None]
     # растёт при любом изменении доступа: по ней Dragonfly отбрасывает запись прав из старого чтения
     acl_version: Mapped[int] = mapped_column(BigInteger, server_default="1")
+    event_version: Mapped[int] = mapped_column(BigInteger, server_default="1")
