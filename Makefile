@@ -2,11 +2,12 @@
         format lint lint-fix typecheck check test test-integration test-all
 
 SRC := src tests
+SHELL := /bin/bash
 BUILD := BUILDX_NO_DEFAULT_ATTESTATIONS=1
 CLUSTER := aiip
 CONTEXT := k3d-$(CLUSTER)
 KUBECTL := kubectl --context $(CONTEXT) -n apps
-IMAGE := aiip-projects:$(shell date +%Y%m%d%H%M%S)
+TAG_FILE := .image-tag
 ON_HOST := DATABASE__POSTGRES_HOST=localhost CACHE__HOST=localhost \
            AUTH__JWKS_URL=http://localhost:8001/.well-known/jwks.json \
            USERS__URL=http://localhost:8004 \
@@ -76,8 +77,12 @@ ps:
 	@$(KUBECTL) get pods -l app=projects -o wide
 
 build:
-	$(BUILD) docker build -q --build-arg SERVICE_VERSION=$(lastword $(subst :, ,$(IMAGE))) -t $(IMAGE) . >/dev/null
-	k3d image import $(IMAGE) -c $(CLUSTER)
+	@set -euo pipefail; \
+	TAG=aiip-projects:$$(date +%Y%m%d%H%M%S); \
+	$(BUILD) docker build -q --build-arg SERVICE_VERSION=$${TAG##*:} -t $$TAG . >/dev/null; \
+	k3d image import $$TAG -c $(CLUSTER); \
+	echo $$TAG > $(TAG_FILE); \
+	echo "собран $$TAG"
 
 secret:
 	@test -f config.toml || { echo "нужен config.toml: make config"; exit 1; }
@@ -85,13 +90,23 @@ secret:
 		--dry-run=client -o yaml | $(KUBECTL) apply -f - >/dev/null
 
 migrate-job:
-	@$(KUBECTL) delete job projects-migrate --ignore-not-found >/dev/null
-	@sed 's|aiip-projects:latest|$(IMAGE)|' k8s/migrate.yaml | $(KUBECTL) apply -f - >/dev/null
-	@$(KUBECTL) wait --for=condition=complete job/projects-migrate --timeout=120s || { $(KUBECTL) logs job/projects-migrate; exit 1; }
+	@test -f $(TAG_FILE) || { echo "нет $(TAG_FILE): сначала make build"; exit 1; }
+	@grep -q "aiip-projects:latest" k8s/migrate.yaml || { echo "в k8s/migrate.yaml нет aiip-projects:latest — замена образа не сработает"; exit 1; }
+	@set -euo pipefail; \
+	IMAGE=$$(cat $(TAG_FILE)); \
+	docker image inspect "$$IMAGE" >/dev/null; \
+	$(KUBECTL) delete job projects-migrate --ignore-not-found >/dev/null; \
+	sed "s|aiip-projects:latest|$$IMAGE|" k8s/migrate.yaml | $(KUBECTL) apply -f - >/dev/null; \
+	$(KUBECTL) wait --for=condition=complete job/projects-migrate --timeout=120s || { $(KUBECTL) logs job/projects-migrate; exit 1; }
 
 deploy:
-	kubectl kustomize k8s | sed 's|aiip-projects:latest|$(IMAGE)|' | kubectl --context $(CONTEXT) apply -f -
-	@$(KUBECTL) rollout status deploy/projects --timeout=150s || { echo "новые поды не стали готовы, откатываю"; $(KUBECTL) rollout undo deploy/projects; exit 1; }
+	@test -f $(TAG_FILE) || { echo "нет $(TAG_FILE): сначала make build"; exit 1; }
+	@grep -q "aiip-projects:latest" k8s/projects.yaml || { echo "в k8s/projects.yaml нет aiip-projects:latest — замена образа не сработает"; exit 1; }
+	@set -euo pipefail; \
+	IMAGE=$$(cat $(TAG_FILE)); \
+	docker image inspect "$$IMAGE" >/dev/null; \
+	kubectl kustomize k8s | sed "s|aiip-projects:latest|$$IMAGE|" | kubectl --context $(CONTEXT) apply -f -; \
+	$(KUBECTL) rollout status deploy/projects --timeout=150s || { echo "новые поды не стали готовы, откатываю"; $(KUBECTL) rollout undo deploy/projects; exit 1; }
 
 logs:
 	$(KUBECTL) logs -l app=projects --prefix --tail=100 -f
