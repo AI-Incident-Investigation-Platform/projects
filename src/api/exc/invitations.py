@@ -31,3 +31,8 @@ class InviteeInvalidError(RuleViolationError):
 class InvitationRoleInvalidError(RuleViolationError):
     code = "invitation.role_invalid"
     message = "Такой роли нет"
+
+
+class InvitationOwnerTransferRequiredError(RuleViolationError):
+    code = "invitation.owner_transfer_required"
+    message = "Владельца назначают только передачей владения"

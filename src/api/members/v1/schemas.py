@@ -28,3 +28,15 @@ class MemberUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     role: str = Field(min_length=1, max_length=32)
+
+
+class MyPermissionsResponse(BaseModel):
+    role: str
+    permissions: list[str]
+    acl_version: int
+
+
+class TransferRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    new_owner_user_id: UUID

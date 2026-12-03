@@ -3,7 +3,7 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.db.enums import BuiltinRole
-from tests.integration.conftest import SignIn
+from tests.integration.conftest import Mailbox, SignIn, UsersDirectory
 from tests.integration.projects.test_projects import create_project
 from tests.support.members import add_member
 
@@ -88,3 +88,112 @@ async def test_last_owner_stays_and_members_can_leave(
     assert gone.status_code == 404
     assert demoted.status_code == 200
     assert last.status_code == 403
+
+
+@pytest.mark.case(id="MEMBER-010")
+async def test_my_permissions_returns_role_and_permissions(
+    client: AsyncClient, sign_in: SignIn, db: AsyncSession
+) -> None:
+    owner, viewer = await sign_in(), await sign_in()
+    project = await create_project(client, owner.headers, "shop")
+    base = f"/api/v1/projects/{project['id']}"
+    await add_member(db, project["id"], viewer.user_id, BuiltinRole.VIEWER)
+
+    owner_perms = await client.get(f"{base}/my-permissions", headers=owner.headers)
+    viewer_perms = await client.get(f"{base}/my-permissions", headers=viewer.headers)
+    outsider = await sign_in()
+    denied = await client.get(f"{base}/my-permissions", headers=outsider.headers)
+
+    assert owner_perms.status_code == 200
+    assert owner_perms.json()["role"] == "owner"
+    assert "ownership.manage" in owner_perms.json()["permissions"]
+    assert viewer_perms.status_code == 200
+    assert viewer_perms.json()["role"] == "viewer"
+    assert viewer_perms.json()["permissions"] == ["project.read", "report.read"]
+    assert denied.status_code == 404
+    assert denied.json()["error"]["code"] == "project.not_found"
+
+
+@pytest.mark.case(id="MEMBER-011")
+async def test_ownership_is_transferred_and_previous_owner_becomes_admin(
+    client: AsyncClient,
+    sign_in: SignIn,
+    db: AsyncSession,
+    mailbox: Mailbox,
+    users: UsersDirectory,
+) -> None:
+    owner, admin = await sign_in(), await sign_in()
+    users.add(owner.user_id, "yuri", "Юрий")
+    users.add(admin.user_id, "oleg", "Олег")
+    project = await create_project(client, owner.headers, "shop")
+    base = f"/api/v1/projects/{project['id']}"
+    await add_member(db, project["id"], admin.user_id, BuiltinRole.ADMIN)
+
+    transferred = await client.post(
+        f"{base}/transfer",
+        json={"new_owner_user_id": str(admin.user_id)},
+        headers=owner.headers,
+    )
+    letter = await mailbox.next_letter()
+    members = await client.get(f"{base}/members", headers=owner.headers)
+
+    assert transferred.status_code == 204
+    assert {m["user_id"]: m["role"]["key"] for m in members.json()["items"]} == {
+        str(owner.user_id): "admin",
+        str(admin.user_id): "owner",
+    }
+    assert letter["template"] == "projects.owner_transferred"
+    assert letter["to"] == "oleg@example.com"
+    assert letter["params"]["project_name"] == "Shop"
+    assert letter["params"]["previous_owner_name"] == "Юрий"
+
+
+@pytest.mark.case(id="MEMBER-012")
+async def test_transfer_rejects_non_owner_and_self(
+    client: AsyncClient, sign_in: SignIn, db: AsyncSession
+) -> None:
+    owner, admin = await sign_in(), await sign_in()
+    project = await create_project(client, owner.headers, "shop")
+    base = f"/api/v1/projects/{project['id']}"
+    await add_member(db, project["id"], admin.user_id, BuiltinRole.ADMIN)
+
+    by_admin = await client.post(
+        f"{base}/transfer",
+        json={"new_owner_user_id": str(admin.user_id)},
+        headers=admin.headers,
+    )
+    to_self = await client.post(
+        f"{base}/transfer",
+        json={"new_owner_user_id": str(owner.user_id)},
+        headers=owner.headers,
+    )
+
+    assert by_admin.status_code == 403
+    assert by_admin.json()["error"]["code"] == "access.permission_denied"
+    assert to_self.status_code == 422
+    assert to_self.json()["error"]["code"] == "member.own_role"
+
+
+@pytest.mark.case(id="MEMBER-013")
+async def test_owner_cannot_be_assigned_or_invited_directly(
+    client: AsyncClient, sign_in: SignIn, db: AsyncSession
+) -> None:
+    owner, admin = await sign_in(), await sign_in()
+    project = await create_project(client, owner.headers, "shop")
+    base = f"/api/v1/projects/{project['id']}"
+    await add_member(db, project["id"], admin.user_id, BuiltinRole.ADMIN)
+
+    changed = await client.patch(
+        f"{base}/members/{admin.user_id}", json={"role": "owner"}, headers=owner.headers
+    )
+    invited = await client.post(
+        f"{base}/invitations",
+        json={"user_id": str(admin.user_id), "role": "owner"},
+        headers=owner.headers,
+    )
+
+    assert changed.status_code == 422
+    assert changed.json()["error"]["code"] == "member.owner_transfer_required"
+    assert invited.status_code in (409, 422)
+    if invited.status_code == 422:
+        assert invited.json()["error"]["code"] == "invitation.owner_transfer_required"

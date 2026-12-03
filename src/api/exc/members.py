@@ -19,3 +19,8 @@ class OwnRoleChangeError(RuleViolationError):
 class LastOwnerError(RuleViolationError):
     code = "member.last_owner"
     message = "В проекте должен остаться хотя бы один владелец"
+
+
+class OwnerTransferRequiredError(RuleViolationError):
+    code = "member.owner_transfer_required"
+    message = "Владельца назначают только передачей владения"

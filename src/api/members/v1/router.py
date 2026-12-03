@@ -8,8 +8,10 @@ from src.api.members.v1.schemas import (
     MemberResponse,
     MembersResponse,
     MemberUpdateRequest,
+    MyPermissionsResponse,
     RoleResponse,
     RolesResponse,
+    TransferRequest,
 )
 from src.core.security.dto import CurrentUser
 
@@ -46,6 +48,26 @@ async def remove_member(
     current_user: FromDishka[CurrentUser],
 ) -> None:
     await service.remove(current_user, project_id, user_id)
+
+
+@router.get("/my-permissions")
+async def my_permissions(
+    project_id: UUID, service: FromDishka[MemberService], current_user: FromDishka[CurrentUser]
+) -> MyPermissionsResponse:
+    role, permissions, acl_version = await service.my_permissions(current_user, project_id)
+    return MyPermissionsResponse(
+        role=role, permissions=sorted(permissions), acl_version=acl_version
+    )
+
+
+@router.post("/transfer", status_code=status.HTTP_204_NO_CONTENT)
+async def transfer_ownership(
+    project_id: UUID,
+    body: TransferRequest,
+    service: FromDishka[MemberService],
+    current_user: FromDishka[CurrentUser],
+) -> None:
+    await service.transfer(current_user, project_id, body.new_owner_user_id)
 
 
 @router.get("/roles")

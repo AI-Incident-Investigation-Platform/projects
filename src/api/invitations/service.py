@@ -6,6 +6,7 @@ from src.api.exc.invitations import (
     AlreadyMemberError,
     InvitationGoneError,
     InvitationNotFoundError,
+    InvitationOwnerTransferRequiredError,
     InvitationPendingError,
     InvitationRoleInvalidError,
     InviteeInvalidError,
@@ -15,17 +16,17 @@ from src.core.access.service import ProjectAccess
 from src.core.db.dto.invitation import InvitationDTO
 from src.core.db.dto.project import ProjectDTO
 from src.core.db.dto.role import RoleDTO
-from src.core.db.enums import InvitationStatus, Permission
+from src.core.db.enums import BuiltinRole, InvitationStatus, Permission
 from src.core.db.exc import IntegrityViolationError
 from src.core.db.models.invitation import Invitation
 from src.core.db.models.membership import Membership
 from src.core.db.uow import UnitOfWork
 from src.core.email.dto import EmailLetter
 from src.core.email.enums import EmailTemplate
-from src.core.email.service import EmailService
-from src.core.errors import ErrorReport, IntegrationError, InternalError
+from src.core.email.outbox import letter_outbox_entry
+from src.core.errors import InternalError
+from src.core.project_events import ProjectEvents
 from src.core.security.dto import CurrentUser
-from src.core.users.dto import UserProfile
 from src.core.users.service import UsersService
 
 log = logging.getLogger(__name__)
@@ -45,12 +46,10 @@ class InvitationService:
         uow: UnitOfWork,
         access: ProjectAccess,
         users: UsersService,
-        email: EmailService,
     ) -> None:
         self._uow = uow
         self._access = access
         self._users = users
-        self._email = email
 
     async def invite(
         self, current_user: CurrentUser, project_id: UUID, user_id: UUID, role_key: str
@@ -60,6 +59,8 @@ class InvitationService:
         if role is None:
             raise InvitationRoleInvalidError({"role": role_key}, {"role": role_key})
         self._access.require_grantable(granter, role.permissions, role.key)
+        if role.key == BuiltinRole.OWNER:
+            raise InvitationOwnerTransferRequiredError({"role": role_key}, {"role": role_key})
         if await self._uow.memberships.get_permissions(project_id, user_id) is not None:
             raise AlreadyMemberError({"project_id": str(project_id), "user_id": str(user_id)})
         project = await self._uow.projects.get_by_id(project_id)
@@ -94,6 +95,26 @@ class InvitationService:
             raise InvitationPendingError(
                 {"project_id": str(project_id), "user_id": str(user_id)}
             ) from exc
+        await self._uow.outbox.add(ProjectEvents.invitation_created(invitation, role_dto.key))
+        inviter = profiles.get(current_user.user_id)
+        inviter_name = (inviter.display_name or inviter.username) if inviter else "Участник AIIP"
+        message, destination = letter_outbox_entry(
+            EmailLetter(
+                template=EmailTemplate.INVITATION,
+                to=invitee.email,
+                params={
+                    "inviter_name": inviter_name,
+                    "project_name": project_dto.name,
+                    "role_name": role_dto.name,
+                    "accept_url": cfg.invitations.accept_url,
+                    "expires_in_days": cfg.invitations.ttl_days,
+                },
+                ttl_seconds=cfg.invitations.letter_ttl_seconds,
+            ),
+            project_id=project_id,
+            actor_id=current_user.user_id,
+        )
+        await self._uow.outbox.add(message, destination)
         await self._uow.commit()
         result = InvitationDTO(
             id=invitation.id,
@@ -116,7 +137,6 @@ class InvitationService:
                 "role": role_dto.key,
             },
         )
-        await self._notify(result, invitee, profiles.get(current_user.user_id))
         return result
 
     async def list_for_project(
@@ -174,7 +194,17 @@ class InvitationService:
                         role_id=invitation.role_id,
                     )
                 )
-                await self._access.record_change(invitation.project_id)
+                version = await self._access.record_change(invitation.project_id)
+                await self._uow.outbox.add(
+                    ProjectEvents.membership_changed(
+                        "member.added",
+                        invitation.project_id,
+                        invitation.user_id,
+                        version,
+                        current_user.user_id,
+                        role_key=invitation.role.key,
+                    )
+                )
             invitation.status = InvitationStatus.ACCEPTED
             invitation.responded_at = datetime.now(UTC)
             await self._uow.commit()
@@ -233,32 +263,3 @@ class InvitationService:
         pending = await self._uow.invitations.get_pending_for_update(project_id, user_id)
         if pending is not None and pending.expires_at <= now:
             pending.status = InvitationStatus.EXPIRED
-
-    async def _notify(
-        self, invitation: InvitationDTO, invitee: UserProfile, inviter: UserProfile | None
-    ) -> None:
-        inviter_name = (inviter.display_name or inviter.username) if inviter else "Участник AIIP"
-        try:
-            await self._email.send(
-                EmailLetter(
-                    template=EmailTemplate.INVITATION,
-                    to=invitee.email,
-                    params={
-                        "inviter_name": inviter_name,
-                        "project_name": invitation.project.name,
-                        "role_name": invitation.role.name,
-                        "accept_url": cfg.invitations.accept_url,
-                        "expires_in_days": cfg.invitations.ttl_days,
-                    },
-                    ttl_seconds=cfg.invitations.letter_ttl_seconds,
-                )
-            )
-        except IntegrationError as exc:
-            log.warning(
-                "Письмо с приглашением не поставлено, приглашение видно в интерфейсе",
-                extra={
-                    "event": "invitation.letter_failed",
-                    "invitation_id": str(invitation.id),
-                    "error": ErrorReport.from_exception(exc).to_log(),
-                },
-            )

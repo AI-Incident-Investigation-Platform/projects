@@ -30,6 +30,14 @@ class MembershipRepository(BaseRepository[Membership]):
         )
         return await self._session.scalar(query)
 
+    async def get(self, project_id: UUID, user_id: UUID) -> Membership | None:
+        query = (
+            select(Membership)
+            .options(joinedload(Membership.role))
+            .where(Membership.project_id == project_id, Membership.user_id == user_id)
+        )
+        return await self._session.scalar(query)
+
     async def list_for_project(self, project_id: UUID) -> Sequence[Membership]:
         query = (
             select(Membership)
