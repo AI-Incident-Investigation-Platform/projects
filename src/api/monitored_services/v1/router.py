@@ -7,10 +7,14 @@ from fastapi import APIRouter, Query, status
 from src.api.monitored_services.dto import ServiceChanges, ServiceInput
 from src.api.monitored_services.service import MonitoredServiceService
 from src.api.monitored_services.v1.schemas import (
+    DependenciesResponse,
+    DependencyWriteRequest,
+    ServiceHealthResponse,
     ServiceResponse,
     ServicesPageResponse,
     ServiceUpdateRequest,
     ServiceWriteRequest,
+    TopologyResponse,
 )
 from src.config import cfg
 from src.core.security.dto import CurrentUser
@@ -24,13 +28,18 @@ async def list_services(
     service: FromDishka[MonitoredServiceService],
     current_user: FromDishka[CurrentUser],
     environment_id: UUID | None = None,
-    cursor: str | None = None,
-    limit: Annotated[int, Query(ge=1, le=cfg.pagination.max_limit)] = cfg.pagination.default_limit,
+    page: Annotated[int, Query(ge=1)] = 1,
+    per_page: Annotated[int, Query(ge=1, le=cfg.pagination.max_limit)] = (
+        cfg.pagination.default_limit
+    ),
 ) -> ServicesPageResponse:
-    page = await service.list_services(current_user, project_id, environment_id, cursor, limit)
+    result = await service.list_services(current_user, project_id, environment_id, page, per_page)
     return ServicesPageResponse(
-        items=[ServiceResponse.model_validate(item, from_attributes=True) for item in page.items],
-        next_cursor=page.next_cursor,
+        items=[ServiceResponse.model_validate(item, from_attributes=True) for item in result.items],
+        page=result.page,
+        per_page=result.per_page,
+        total=result.total,
+        pages=result.pages,
     )
 
 
@@ -87,3 +96,61 @@ async def update_service(
         ),
     )
     return ServiceResponse.model_validate(updated, from_attributes=True)
+
+
+@router.delete("/services/{service_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_service(
+    service_id: UUID,
+    service: FromDishka[MonitoredServiceService],
+    current_user: FromDishka[CurrentUser],
+) -> None:
+    await service.delete_service(current_user, service_id)
+
+
+@router.get("/services/{service_id}/dependencies")
+async def list_dependencies(
+    service_id: UUID,
+    service: FromDishka[MonitoredServiceService],
+    current_user: FromDishka[CurrentUser],
+) -> DependenciesResponse:
+    return await service.list_dependencies(current_user, service_id)
+
+
+@router.put("/services/{service_id}/dependencies/{to_service_id}", status_code=204)
+async def set_dependency(
+    service_id: UUID,
+    to_service_id: UUID,
+    body: DependencyWriteRequest,
+    service: FromDishka[MonitoredServiceService],
+    current_user: FromDishka[CurrentUser],
+) -> None:
+    await service.set_dependency(current_user, service_id, to_service_id, body.kind)
+
+
+@router.delete("/services/{service_id}/dependencies/{to_service_id}", status_code=204)
+async def delete_dependency(
+    service_id: UUID,
+    to_service_id: UUID,
+    service: FromDishka[MonitoredServiceService],
+    current_user: FromDishka[CurrentUser],
+) -> None:
+    await service.delete_dependency(current_user, service_id, to_service_id)
+
+
+@router.get("/projects/{project_id}/topology")
+async def get_topology(
+    project_id: UUID,
+    environment_id: UUID,
+    service: FromDishka[MonitoredServiceService],
+    current_user: FromDishka[CurrentUser],
+) -> TopologyResponse:
+    return await service.topology(current_user, project_id, environment_id)
+
+
+@router.get("/services/{service_id}/health")
+async def get_service_health(
+    service_id: UUID,
+    service: FromDishka[MonitoredServiceService],
+    current_user: FromDishka[CurrentUser],
+) -> ServiceHealthResponse:
+    return await service.service_health(current_user, service_id)

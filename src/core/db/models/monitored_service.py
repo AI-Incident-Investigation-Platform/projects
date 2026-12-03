@@ -18,6 +18,7 @@ class MonitoredService(Base):
             ondelete="CASCADE",
         ),
         UniqueConstraint("environment_id", "name"),
+        UniqueConstraint("id", "environment_id", "project_id"),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid7)

@@ -17,6 +17,18 @@ async def create_environment(
     return response.json()
 
 
+async def create_service(
+    client: AsyncClient, headers: dict[str, str], project_id: str, environment_id: str, name: str
+) -> dict:
+    response = await client.post(
+        f"/api/v1/projects/{project_id}/services",
+        json={"environment_id": environment_id, "name": name, "external_names": [name]},
+        headers=headers,
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
 @pytest.mark.case(id="SVC-001")
 async def test_service_is_registered_filtered_and_updated(
     client: AsyncClient, sign_in: SignIn

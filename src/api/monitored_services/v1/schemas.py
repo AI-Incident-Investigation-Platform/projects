@@ -54,4 +54,44 @@ class ServiceResponse(BaseModel):
 
 class ServicesPageResponse(BaseModel):
     items: list[ServiceResponse]
-    next_cursor: str | None
+    page: int
+    per_page: int
+    total: int
+    pages: int
+
+
+class DependencyWriteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: str = Field(default="calls", min_length=1, max_length=32)
+
+
+class DependencyResponse(BaseModel):
+    from_service_id: UUID
+    to_service_id: UUID
+    kind: str
+
+
+class DependenciesResponse(BaseModel):
+    items: list[DependencyResponse]
+
+
+class ServiceHealthResponse(BaseModel):
+    service_id: UUID
+    status: str
+    error_rate_pct: float | None
+    latency_p95_ms: float | None
+    updated_at: datetime
+
+
+class TopologyEdgeResponse(BaseModel):
+    from_service_id: UUID
+    to_service_id: UUID
+    evidence_source: str
+    last_observed_at: datetime | None
+
+
+class TopologyResponse(BaseModel):
+    services: list[ServiceHealthResponse]
+    edges: list[TopologyEdgeResponse]
+    generated_at: datetime
