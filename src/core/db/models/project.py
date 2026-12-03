@@ -16,4 +16,6 @@ class Project(Base):
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
     # растёт при любом изменении доступа: по ней Dragonfly отбрасывает запись прав из старого чтения
     acl_version: Mapped[int] = mapped_column(BigInteger, server_default="1")
+    avatar_id: Mapped[UUID | None] = mapped_column(default=None)
+    avatar_content_type: Mapped[str | None] = mapped_column(String(64), default=None)
     event_version: Mapped[int] = mapped_column(BigInteger, server_default="1")

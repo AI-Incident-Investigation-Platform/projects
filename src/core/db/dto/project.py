@@ -12,4 +12,4 @@ class ProjectDTO(BaseDTO):
     name: str
     description: str
     created_at: datetime
-    archived_at: datetime | None
+    avatar_id: UUID | None = None

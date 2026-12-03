@@ -33,7 +33,7 @@ async def test_creator_becomes_owner_and_sees_project(client: AsyncClient, sign_
     assert renamed.json()["slug"] == "payments-core"
     assert renamed.json()["description"] == "Платежи"
     assert renamed.json()["name"] == "Платежи"
-    assert project["archived_at"] is None
+    assert "archived_at" not in project
     assert project["created_at"].endswith("Z")
     assert updated.status_code == 200
     assert updated.json()["slug"] == "payments-core"
@@ -49,16 +49,15 @@ async def test_list_shows_only_own_projects_page_by_page(
     second = await create_project(client, alice.headers, "beta")
     await create_project(client, bob.headers, "gamma")
 
-    page_one = (await client.get("/api/v1/projects?limit=1", headers=alice.headers)).json()
+    page_one = (await client.get("/api/v1/projects?per_page=1", headers=alice.headers)).json()
     page_two = (
-        await client.get(
-            f"/api/v1/projects?limit=1&cursor={page_one['next_cursor']}", headers=alice.headers
-        )
+        await client.get("/api/v1/projects?per_page=1&page=2", headers=alice.headers)
     ).json()
 
     assert [item["id"] for item in page_one["items"]] == [first["id"]]
+    assert [page_one[key] for key in ("page", "per_page", "total", "pages")] == [1, 1, 2, 2]
     assert [item["id"] for item in page_two["items"]] == [second["id"]]
-    assert page_two["next_cursor"] is None
+    assert page_two["page"] == 2
 
 
 @pytest.mark.case(id="PROJ-003")
@@ -130,10 +129,12 @@ async def test_anonymous_and_cross_site_requests_are_rejected(
 
 
 @pytest.mark.case(id="PROJ-007")
-async def test_malformed_cursor_is_rejected(client: AsyncClient, sign_in: SignIn) -> None:
+async def test_page_beyond_the_last_one_is_empty(client: AsyncClient, sign_in: SignIn) -> None:
     user = await sign_in()
+    await create_project(client, user.headers, "alpha")
 
-    response = await client.get("/api/v1/projects?cursor=@@@", headers=user.headers)
+    response = await client.get("/api/v1/projects?page=5", headers=user.headers)
 
-    assert response.status_code == 422
-    assert response.json()["error"]["code"] == "request.invalid_cursor"
+    assert response.status_code == 200
+    assert response.json()["items"] == []
+    assert response.json()["total"] == 1

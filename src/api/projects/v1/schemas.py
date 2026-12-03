@@ -37,9 +37,18 @@ class ProjectResponse(BaseModel):
     slug: str
     description: str
     created_at: datetime
-    archived_at: datetime | None
+    avatar_id: UUID | None = None
+
+    @property
+    def avatar_url(self) -> str | None:
+        if self.avatar_id is None:
+            return None
+        return f"/api/v1/projects/{self.id}/avatar?v={self.avatar_id}"
 
 
 class ProjectsPageResponse(BaseModel):
     items: list[ProjectResponse]
-    next_cursor: str | None
+    page: int
+    per_page: int
+    total: int
+    pages: int

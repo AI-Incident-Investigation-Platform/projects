@@ -3,6 +3,7 @@ from uuid import UUID
 
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter, Query, status
+from fastapi.responses import Response
 
 from src.api.projects.dto import ProjectChanges, ProjectInput
 from src.api.projects.service import ProjectService
@@ -22,13 +23,18 @@ router = APIRouter(prefix="/projects", tags=["projects"], route_class=DishkaRout
 async def list_projects(
     service: FromDishka[ProjectService],
     current_user: FromDishka[CurrentUser],
-    cursor: str | None = None,
-    limit: Annotated[int, Query(ge=1, le=cfg.pagination.max_limit)] = cfg.pagination.default_limit,
+    page: Annotated[int, Query(ge=1)] = 1,
+    per_page: Annotated[int, Query(ge=1, le=cfg.pagination.max_limit)] = (
+        cfg.pagination.default_limit
+    ),
 ) -> ProjectsPageResponse:
-    page = await service.list_projects(current_user, cursor, limit)
+    result = await service.list_projects(current_user, page, per_page)
     return ProjectsPageResponse(
-        items=[ProjectResponse.model_validate(item, from_attributes=True) for item in page.items],
-        next_cursor=page.next_cursor,
+        items=[ProjectResponse.model_validate(item, from_attributes=True) for item in result.items],
+        page=result.page,
+        per_page=result.per_page,
+        total=result.total,
+        pages=result.pages,
     )
 
 
@@ -67,3 +73,28 @@ async def update_project(
         ProjectChanges(name=body.name, slug=body.slug, description=body.description),
     )
     return ProjectResponse.model_validate(project, from_attributes=True)
+
+
+@router.put("/{project_id}/avatar", status_code=status.HTTP_204_NO_CONTENT)
+async def set_avatar(
+    project_id: UUID,
+    service: FromDishka[ProjectService],
+    current_user: FromDishka[CurrentUser],
+    body: bytes,
+) -> None:
+    await service.set_avatar(current_user, project_id, body, "image/png")
+
+
+@router.delete("/{project_id}/avatar", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_avatar(
+    project_id: UUID,
+    service: FromDishka[ProjectService],
+    current_user: FromDishka[CurrentUser],
+) -> None:
+    await service.delete_avatar(current_user, project_id)
+
+
+@router.get("/{project_id}/avatar")
+async def get_avatar(project_id: UUID, service: FromDishka[ProjectService]) -> Response:
+    obj = await service.get_avatar(project_id)
+    return Response(content=obj.data, media_type=obj.content_type)

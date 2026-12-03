@@ -132,6 +132,13 @@ spec:
                 name: projects
                 port:
                   name: http
+          - path: /api/v1/deployments
+            pathType: Prefix
+            backend:
+              service:
+                name: projects
+                port:
+                  name: http
           - path: /api/v1/invitations
             pathType: Prefix
             backend:

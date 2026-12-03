@@ -118,6 +118,20 @@ class Logging(BaseModel):
     slow_request_ms: int = 1000
 
 
+class S3(BaseModel):
+    endpoint_url: str = ""
+    access_key: str = ""
+    secret_key: str = ""
+    bucket: str = ""
+    region: str = "us-east-1"
+    connect_timeout_seconds: float = Field(default=2, gt=0)
+    read_timeout_seconds: float = Field(default=5, gt=0)
+
+
+class Avatars(BaseModel):
+    max_bytes: int = Field(default=1_048_576, ge=1)
+
+
 class Config(BaseSettings):
     model_config = SettingsConfigDict(
         extra="ignore",
@@ -130,6 +144,8 @@ class Config(BaseSettings):
     cache: Cache = Cache()
     tracing: Tracing = Tracing()
     auth: Auth = Auth()
+    s3: S3 = S3()
+    avatars: Avatars = Avatars()
     users: Users = Users()
     rabbitmq: Rabbitmq = Rabbitmq()
     email: Email = Email()
