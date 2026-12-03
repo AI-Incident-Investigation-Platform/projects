@@ -62,9 +62,9 @@ class ProjectAccess:
         """
         return (await self._grant(project_id, current_user)).permissions
 
-    async def record_change(self, project_id: UUID) -> None:
+    async def record_change(self, project_id: UUID) -> int:
         """Отмечает в текущей транзакции, что доступ к проекту меняется."""
-        await self._uow.projects.bump_acl_version(project_id)
+        return await self._uow.projects.bump_acl_version(project_id)
 
     async def publish(self, project_id: UUID, user_id: UUID) -> None:
         """После commit: переписывает права участника в Dragonfly для всех сервисов."""
@@ -83,6 +83,8 @@ class ProjectAccess:
             raise RoleNotGrantableError({"role": role_key}, {"role": role_key})
 
     async def _grant(self, project_id: UUID, current_user: CurrentUser) -> ProjectGrant:
+        if await self._uow.deletions.get_by_id(project_id) is not None:
+            raise ProjectNotFoundError({"project_id": str(project_id)})
         principal = Principal(current_user.user_id, current_user.session_id)
         try:
             return await self._checker.grant(principal, project_id)

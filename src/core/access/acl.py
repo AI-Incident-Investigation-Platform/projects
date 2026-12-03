@@ -13,7 +13,6 @@ from src.core.db.uow import UnitOfWork
 
 log = logging.getLogger(__name__)
 
-# удаления проекта ещё нет (PRJ-11): проект либо активен, либо его нет
 ACTIVE_LIFECYCLE_VERSION = 1
 
 
@@ -66,7 +65,9 @@ class AclStore:
         observed_at_ms = time.time_ns() // 1_000_000
         try:
             async with self._session_maker() as session:
-                entry = await UnitOfWork(session).projects.get_acl(project_id, user_id)
+                uow = UnitOfWork(session)
+                entry = await uow.projects.get_acl(project_id, user_id)
+                deletion = await uow.deletions.get_by_id(project_id)
         except DatabaseUnavailableError as exc:
             raise DependencyUnavailableError("postgres") from exc
         if entry is None:
@@ -87,8 +88,10 @@ class AclStore:
         return AclSnapshot(
             project_id=project_id,
             user_id=user_id,
-            project_state="active",
-            lifecycle_version=ACTIVE_LIFECYCLE_VERSION,
+            project_state="active" if deletion is None else "deleting",
+            lifecycle_version=ACTIVE_LIFECYCLE_VERSION
+            if deletion is None
+            else deletion.lifecycle_version,
             acl_version=entry.acl_version,
             member_role_key=entry.role_key,
             # членство версионируется версией доступа проекта, роль — своей
