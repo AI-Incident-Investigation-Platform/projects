@@ -3,9 +3,9 @@ from uuid import UUID
 
 from src.api.exc.projects import ProjectSlugTakenError
 from src.api.projects.dto import ProjectChanges, ProjectInput
-from src.config import cfg
 from src.core.access.exc import ProjectNotFoundError
 from src.core.access.service import ProjectAccess
+from src.core.config import cfg
 from src.core.db.dto.project import ProjectDTO
 from src.core.db.enums import BuiltinRole, Permission
 from src.core.db.exc import IntegrityViolationError

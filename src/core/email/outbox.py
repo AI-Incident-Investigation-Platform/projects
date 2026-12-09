@@ -4,7 +4,7 @@ from uuid import UUID, uuid7
 from aiip_kit.messaging.message import Actor, MessageV1
 from aiip_kit.messaging.topology import Destination
 
-from src.config import cfg
+from src.core.config import cfg
 from src.core.email.dto import EmailLetter
 
 

@@ -444,3 +444,8 @@ id = "PROJECTS-DELETION-001"
 title = "Проект остаётся в удалении до подтверждений всех участников нужной версии"
 layer = "integration"
 domain = "projects"
+[[scenario]]
+id = "ARCH-LAYOUT-001"
+title = "Конфиг находится в core и загружает TOML из корня репозитория"
+layer = "unit"
+domain = "architecture"

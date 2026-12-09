@@ -14,7 +14,7 @@ from redis.asyncio import Redis
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.config import cfg
+from src.core.config import cfg
 from src.core.db.db import engine, session_maker
 from src.core.db.models import Base
 from src.main import app as projects_app

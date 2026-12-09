@@ -12,7 +12,7 @@ from src.api.environments.v1.schemas import (
     EnvironmentUpdateRequest,
     EnvironmentWriteRequest,
 )
-from src.config import cfg
+from src.core.config import cfg
 from src.core.security.dto import CurrentUser
 
 router = APIRouter(tags=["environments"], route_class=DishkaRoute)

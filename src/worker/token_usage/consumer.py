@@ -6,7 +6,7 @@ from aiip_kit.messaging.topology import commands_exchange
 from aio_pika.abc import AbstractChannel
 from dishka import AsyncContainer
 
-from src.config import cfg
+from src.core.config import cfg
 from src.core.db.exc import DatabaseUnavailableError
 from src.worker.token_usage.schemas import TokenUsedData
 from src.worker.token_usage.service import TokenUsageService

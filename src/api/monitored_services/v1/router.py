@@ -16,7 +16,7 @@ from src.api.monitored_services.v1.schemas import (
     ServiceWriteRequest,
     TopologyResponse,
 )
-from src.config import cfg
+from src.core.config import cfg
 from src.core.security.dto import CurrentUser
 
 router = APIRouter(tags=["services"], route_class=DishkaRoute)

@@ -10,7 +10,7 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.config import cfg
+from src.core.config import cfg
 from src.core.db.models.deployment_receipt import DeploymentReceipt
 from src.main import container
 from src.worker.deployments.consumer import DeploymentConsumer

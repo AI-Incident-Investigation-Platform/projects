@@ -5,7 +5,7 @@ from aio_pika.abc import AbstractChannel
 from dishka import AsyncContainer
 from pydantic import ValidationError
 
-from src.config import cfg
+from src.core.config import cfg
 from src.core.db.dto.deployment import DeploymentData
 from src.core.db.exc import DatabaseUnavailableError
 from src.worker.deployments.schemas import DeploymentReceivedData

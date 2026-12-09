@@ -8,8 +8,8 @@ from src.api.exc.members import (
     OwnRoleChangeError,
     RoleInvalidError,
 )
-from src.config import cfg
 from src.core.access.service import ProjectAccess
+from src.core.config import cfg
 from src.core.db.dto.member import MemberDTO
 from src.core.db.dto.role import RoleDTO
 from src.core.db.enums import BuiltinRole, Permission

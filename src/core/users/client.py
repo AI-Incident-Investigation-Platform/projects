@@ -3,7 +3,7 @@ from uuid import UUID
 
 import httpx
 
-from src.config import cfg
+from src.core.config import cfg
 from src.core.users.exc import UsersBadResponseError, UsersUnavailableError
 
 

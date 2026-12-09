@@ -6,7 +6,7 @@ from fastapi import APIRouter, Query
 
 from src.api.deployments.service import DeploymentReadService
 from src.api.deployments.v1.schemas import DeploymentResponse, DeploymentsPageResponse
-from src.config import cfg
+from src.core.config import cfg
 from src.core.security.dto import CurrentUser
 
 router = APIRouter(tags=["deployments"], route_class=DishkaRoute)

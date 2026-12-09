@@ -4,9 +4,9 @@ from dishka import Provider, Scope, provide
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from src.config import cfg
 from src.core.access.acl import AclStore
 from src.core.api_tokens.cache import ApiTokenCache
+from src.core.config import cfg
 from src.core.security.signing_keys import SigningKeys
 
 

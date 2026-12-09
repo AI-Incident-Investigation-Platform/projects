@@ -14,7 +14,7 @@ from redis.asyncio import Redis
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.config import cfg
+from src.core.config import cfg
 from src.core.db.models import ApiToken
 from src.main import container
 from src.worker.token_usage.consumer import TOKEN_USED, TokenUsageConsumer

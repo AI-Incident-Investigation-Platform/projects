@@ -10,7 +10,7 @@ from httpx import AsyncClient
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.config import cfg
+from src.core.config import cfg
 from src.core.db.models.project_deletion import ProjectDeletion
 from src.core.project_deletion import ProjectCleanup
 from src.main import container

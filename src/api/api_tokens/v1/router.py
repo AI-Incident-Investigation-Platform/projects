@@ -13,7 +13,7 @@ from src.api.api_tokens.v1.schemas import (
     ApiTokenResponse,
     ApiTokensPageResponse,
 )
-from src.config import cfg
+from src.core.config import cfg
 from src.core.security.dto import CurrentUser
 
 router = APIRouter(

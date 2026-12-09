@@ -7,7 +7,7 @@ from aio_pika.abc import AbstractRobustConnection
 from aio_pika.exceptions import AMQPError
 from dishka import AsyncContainer
 
-from src.config import cfg
+from src.core.config import cfg
 from src.core.project_deletion import ProjectCleanup
 from src.worker.deployments.consumer import DeploymentConsumer
 from src.worker.integrations.consumer import IntegrationsConsumer

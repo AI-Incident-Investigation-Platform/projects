@@ -13,7 +13,7 @@ from src.api.projects.v1.schemas import (
     ProjectUpdateRequest,
     ProjectWriteRequest,
 )
-from src.config import cfg
+from src.core.config import cfg
 from src.core.security.dto import CurrentUser
 
 router = APIRouter(prefix="/projects", tags=["projects"], route_class=DishkaRoute)

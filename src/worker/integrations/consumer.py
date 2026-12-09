@@ -7,7 +7,7 @@ from aio_pika.abc import AbstractChannel
 from dishka import AsyncContainer
 from pydantic import ValidationError
 
-from src.config import cfg
+from src.core.config import cfg
 from src.core.db.exc import DatabaseUnavailableError
 from src.worker.integrations.health import ServiceHealthService
 from src.worker.integrations.schemas import ServiceHealthChangedData, TopologyObservedData

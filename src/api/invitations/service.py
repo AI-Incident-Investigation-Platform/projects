@@ -11,8 +11,8 @@ from src.api.exc.invitations import (
     InvitationRoleInvalidError,
     InviteeInvalidError,
 )
-from src.config import cfg
 from src.core.access.service import ProjectAccess
+from src.core.config import cfg
 from src.core.db.dto.invitation import InvitationDTO
 from src.core.db.dto.project import ProjectDTO
 from src.core.db.dto.role import RoleDTO
