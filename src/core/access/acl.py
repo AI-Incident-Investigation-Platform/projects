@@ -6,10 +6,9 @@ from aiip_kit.access.checker import AclCacheWriter
 from aiip_kit.access.model import FRESHNESS_MS, AclSnapshot
 from aiip_kit.errors import DependencyUnavailableError
 from redis.asyncio import Redis
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.core.db.exc import DatabaseUnavailableError
-from src.core.db.uow import UnitOfWork
+from src.core.db.uow import CacheUnitOfWork
 
 log = logging.getLogger(__name__)
 
@@ -25,8 +24,8 @@ class AclStore:
     задерживает отзыв доступа не дольше этого срока.
     """
 
-    def __init__(self, session_maker: async_sessionmaker[AsyncSession], redis: Redis) -> None:
-        self._session_maker = session_maker
+    def __init__(self, uow: CacheUnitOfWork, redis: Redis) -> None:
+        self.uow = uow
         self._writer = AclCacheWriter(redis)
 
     async def fetch(self, project_id: UUID, user_id: UUID) -> AclSnapshot:
@@ -64,12 +63,13 @@ class AclStore:
         # время чтения берётся до запроса: свежесть отсчитывается от самого раннего момента
         observed_at_ms = time.time_ns() // 1_000_000
         try:
-            async with self._session_maker() as session:
-                uow = UnitOfWork(session)
-                entry = await uow.projects.get_acl(project_id, user_id)
-                deletion = await uow.deletions.get_by_id(project_id)
+            entry = await self.uow.projects.get_acl(project_id, user_id)
+            deletion = await self.uow.deletions.get_by_id(project_id)
+            deletion_version = deletion.lifecycle_version if deletion is not None else None
         except DatabaseUnavailableError as exc:
             raise DependencyUnavailableError("postgres") from exc
+        finally:
+            await self.uow.rollback()
         if entry is None:
             return AclSnapshot(
                 project_id=project_id,
@@ -88,10 +88,10 @@ class AclStore:
         return AclSnapshot(
             project_id=project_id,
             user_id=user_id,
-            project_state="active" if deletion is None else "deleting",
+            project_state="active" if deletion_version is None else "deleting",
             lifecycle_version=ACTIVE_LIFECYCLE_VERSION
-            if deletion is None
-            else deletion.lifecycle_version,
+            if deletion_version is None
+            else deletion_version,
             acl_version=entry.acl_version,
             member_role_key=entry.role_key,
             # членство версионируется версией доступа проекта, роль — своей

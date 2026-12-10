@@ -8,12 +8,11 @@ from aiip_kit.api_tokens.reader import TOKEN_PREFIX
 from aiip_kit.errors import DependencyUnavailableError
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.core.access.acl import ACTIVE_LIFECYCLE_VERSION
 from src.core.db.exc import DatabaseUnavailableError
 from src.core.db.models.api_token import ApiToken
-from src.core.db.uow import UnitOfWork
+from src.core.db.uow import CacheUnitOfWork
 
 log = logging.getLogger(__name__)
 
@@ -50,8 +49,8 @@ class ApiTokenCache:
     живым не дольше 5 секунд. Неизвестный digest — отрицательная запись на секунду.
     """
 
-    def __init__(self, session_maker: async_sessionmaker[AsyncSession], redis: Redis) -> None:
-        self._session_maker = session_maker
+    def __init__(self, uow: CacheUnitOfWork, redis: Redis) -> None:
+        self.uow = uow
         self._store = redis.register_script(STORE)
 
     async def fetch(self, token_hash: str) -> dict[str, Any] | None:
@@ -62,22 +61,24 @@ class ApiTokenCache:
         """
         observed_at_ms = time.time_ns() // 1_000_000
         try:
-            async with self._session_maker() as session:
-                uow = UnitOfWork(session)
-                token = await uow.api_tokens.get_by_hash(token_hash)
-                deletion = await uow.deletions.get_by_id(token.project_id) if token else None
+            token = await self.uow.api_tokens.get_by_hash(token_hash)
+            deletion = await self.uow.deletions.get_by_id(token.project_id) if token else None
+            snapshot = (
+                self._snapshot(
+                    token, observed_at_ms, deletion.lifecycle_version if deletion else None
+                )
+                if token is not None
+                else {
+                    "state": "unknown",
+                    "ver": 0,
+                    "observed_at_ms": observed_at_ms,
+                    "fresh_until_ms": observed_at_ms + UNKNOWN_FRESHNESS_MS,
+                }
+            )
         except DatabaseUnavailableError as exc:
             raise DependencyUnavailableError("postgres") from exc
-        snapshot = (
-            self._snapshot(token, observed_at_ms, deletion.lifecycle_version if deletion else None)
-            if token is not None
-            else {
-                "state": "unknown",
-                "ver": 0,
-                "observed_at_ms": observed_at_ms,
-                "fresh_until_ms": observed_at_ms + UNKNOWN_FRESHNESS_MS,
-            }
-        )
+        finally:
+            await self.uow.rollback()
         try:
             await self._store(
                 keys=[f"{TOKEN_PREFIX}{token_hash}"],

@@ -24,9 +24,9 @@ from src.worker.token_usage.service import TokenUsageService
 
 class ProjectsProvider(Provider):
     project_access = provide(ProjectAccess, scope=Scope.REQUEST)
-    acl_service = provide(AclService, scope=Scope.APP)
+    acl_service = provide(AclService, scope=Scope.REQUEST)
     catalog_service = provide(ProjectCatalogService, scope=Scope.REQUEST)
-    ingest_token_service = provide(IngestTokenService, scope=Scope.APP)
+    ingest_token_service = provide(IngestTokenService, scope=Scope.REQUEST)
     receipt_service = provide(ReceiptService, scope=Scope.REQUEST)
     investigation_context_service = provide(InvestigationContextService, scope=Scope.REQUEST)
     project_service = provide(ProjectService, scope=Scope.REQUEST)

@@ -131,6 +131,9 @@ publisher confirm и повторяет временный сбой с тем ж
   после commit — старая запись устареет сама, отзыв не дольше 5 секунд.
 - Сам `projects` проверяет права тем же `DragonflyAccessChecker`, но при
   промахе читает свою БД (`AclStore`), а не зовёт себя по HTTP.
+  Для снимков прав и API-токенов Dishka выделяет отдельный UoW в рамках
+  запроса. Он читает закоммиченные данные и завершает транзакцию до записи
+  в Dragonfly, независимо от транзакции основного запроса.
 - `/internal/v1/acl` принимает служебный токен `auth` (`aud=projects`,
   `token_use=service`, scope `projects.acl.read`), проверка —
   `JwtServiceTokenVerifier` из `aiip-kit` по тем же ключам JWKS, что и у

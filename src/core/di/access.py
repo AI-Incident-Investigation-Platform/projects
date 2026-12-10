@@ -1,3 +1,5 @@
+from collections.abc import AsyncIterator
+
 from aiip_kit.access.checker import AccessChecker, DragonflyAccessChecker
 from aiip_kit.service_auth.verifier import JwtServiceTokenVerifier, ServiceTokenVerifier
 from dishka import Provider, Scope, provide
@@ -7,21 +9,23 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from src.core.access.acl import AclStore
 from src.core.api_tokens.cache import ApiTokenCache
 from src.core.config import cfg
+from src.core.db.uow import CacheUnitOfWork, UnitOfWork
 from src.core.security.signing_keys import SigningKeys
 
 
 class AccessProvider(Provider):
-    @provide(scope=Scope.APP)
-    def get_acl_store(self, session_factory: async_sessionmaker, redis: Redis) -> AclStore:
-        return AclStore(session_factory, redis)
+    acl_store = provide(AclStore, scope=Scope.REQUEST)
+    api_token_cache = provide(ApiTokenCache, scope=Scope.REQUEST)
 
-    @provide(scope=Scope.APP)
-    def get_api_token_cache(
-        self, session_factory: async_sessionmaker, redis: Redis
-    ) -> ApiTokenCache:
-        return ApiTokenCache(session_factory, redis)
+    @provide(scope=Scope.REQUEST)
+    async def get_cache_uow(
+        self, session_factory: async_sessionmaker
+    ) -> AsyncIterator[CacheUnitOfWork]:
+        # Снимки для Dragonfly читают только закоммиченные данные.
+        async with session_factory() as session:
+            yield CacheUnitOfWork(UnitOfWork(session))
 
-    @provide(scope=Scope.APP)
+    @provide(scope=Scope.REQUEST)
     def get_access_checker(self, redis: Redis, acl: AclStore) -> AccessChecker:
         # промах кэша projects читает из своей БД, а не зовёт себя по HTTP
         return DragonflyAccessChecker(redis, acl, session_prefix=cfg.auth.session_key_prefix)

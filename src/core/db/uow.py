@@ -1,3 +1,5 @@
+from typing import NewType
+
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -69,3 +71,6 @@ class UnitOfWork:
 
     async def rollback(self) -> None:
         await self._session.rollback()
+
+
+CacheUnitOfWork = NewType("CacheUnitOfWork", UnitOfWork)
