@@ -12,7 +12,7 @@ from src.core.db.uow import UnitOfWork
 
 class ProjectCleanup:
     def __init__(self, uow: UnitOfWork) -> None:
-        self._uow = uow
+        self.uow = uow
 
     @staticmethod
     def requester_digest(project_id: UUID, user_id: UUID) -> str:
@@ -33,9 +33,9 @@ class ProjectCleanup:
                 for service in ("content", "incidents", "integrations", "notifications")
             },
         )
-        self._uow.deletions.add(deletion)
+        self.uow.deletions.add(deletion)
         await self._publish(deletion, list(deletion.participants))
-        await self._uow.outbox.add(
+        await self.uow.outbox.add(
             MessageV1.event(
                 "control.project.deleting",
                 "projects",
@@ -45,14 +45,14 @@ class ProjectCleanup:
             ),
             Destination.live("projects", "control.project.deleting"),
         )
-        await self._uow.commit()
+        await self.uow.commit()
         return deletion
 
     async def accept(self, project_id: UUID, lifecycle_version: int, participant: str) -> None:
-        project = await self._uow.projects.get_for_update(project_id)
+        project = await self.uow.projects.get_for_update(project_id)
         if project is None:
             return
-        deletion = await self._uow.deletions.get_for_update(project_id)
+        deletion = await self.uow.deletions.get_for_update(project_id)
         if deletion is None or deletion.lifecycle_version != lifecycle_version:
             return
         state = deletion.participants.get(participant)
@@ -64,12 +64,12 @@ class ProjectCleanup:
         }
         if all(entry["status"] == "done" for entry in deletion.participants.values()):
             deletion.finished_at = datetime.now(UTC)
-            await self._uow.projects.remove(project)
-        await self._uow.commit()
+            await self.uow.projects.remove(project)
+        await self.uow.commit()
 
     async def maintain(self) -> None:
         now = datetime.now(UTC)
-        deletion = await self._uow.deletions.claim_retry(now)
+        deletion = await self.uow.deletions.claim_retry(now)
         if deletion is not None:
             participants = [
                 name
@@ -91,11 +91,11 @@ class ProjectCleanup:
             attempts = max(state["attempts"] for state in deletion.participants.values())
             deletion.next_attempt_at = now + timedelta(minutes=min(60, 2 ** min(attempts, 6)))
             await self._publish(deletion, participants)
-        await self._uow.deletions.forget_completed_before(now - timedelta(days=7))
-        await self._uow.commit()
+        await self.uow.deletions.forget_completed_before(now - timedelta(days=7))
+        await self.uow.commit()
 
     async def _publish(self, deletion: ProjectDeletion, participants: list[str]) -> None:
-        await self._uow.outbox.add(
+        await self.uow.outbox.add(
             MessageV1.event(
                 "project.deleting",
                 "projects",

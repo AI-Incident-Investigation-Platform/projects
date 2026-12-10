@@ -14,7 +14,7 @@ from src.core.security.exc import NotAuthenticatedError, ServiceScopeDeniedError
 class InvestigationContextService:
     def __init__(self, verifier: ServiceTokenVerifier, uow: UnitOfWork) -> None:
         self._verifier = verifier
-        self._uow = uow
+        self.uow = uow
 
     async def get(
         self,
@@ -35,8 +35,8 @@ class InvestigationContextService:
         if time_from > time_to:
             raise InvalidContextWindowError
 
-        services = await self._uow.services.list_by_ids(project_id, environment_id, service_ids)
-        deployments = await self._uow.deployments.list_for_investigation(
+        services = await self.uow.services.list_by_ids(project_id, environment_id, service_ids)
+        deployments = await self.uow.deployments.list_for_investigation(
             project_id, environment_id, service_ids, time_from, time_to
         )
         return (

@@ -11,7 +11,7 @@ from src.core.security.exc import NotAuthenticatedError, ServiceScopeDeniedError
 
 class ProjectCatalogService:
     def __init__(self, uow: UnitOfWork, verifier: ServiceTokenVerifier) -> None:
-        self._uow = uow
+        self.uow = uow
         self._verifier = verifier
 
     async def get(self, authorization: str | None, project_id: UUID) -> CatalogResponse:
@@ -22,8 +22,8 @@ class ProjectCatalogService:
             raise NotAuthenticatedError({"reason": "service_token"}) from exc
         except kit.PermissionDeniedError as exc:
             raise ServiceScopeDeniedError({"scope": scope}) from exc
-        entries = await self._uow.services.catalog_entries(project_id)
-        dependencies = await self._uow.dependencies.list_for_project(project_id)
+        entries = await self.uow.services.catalog_entries(project_id)
+        dependencies = await self.uow.dependencies.list_for_project(project_id)
         by_service: dict[UUID, list[CatalogDependency]] = {}
         for dependency in dependencies:
             by_service.setdefault(dependency.from_service_id, []).append(

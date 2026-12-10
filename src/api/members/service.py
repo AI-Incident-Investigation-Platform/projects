@@ -43,7 +43,7 @@ class MemberService:
         users: UsersService,
         email: EmailService,
     ) -> None:
-        self._uow = uow
+        self.uow = uow
         self._access = access
         self._users = users
         self._email = email
@@ -52,12 +52,12 @@ class MemberService:
         self, current_user: CurrentUser, project_id: UUID
     ) -> tuple[MemberDTO, ...]:
         await self._access.require(project_id, current_user, Permission.PROJECT_READ)
-        members = await self._uow.memberships.list_for_project(project_id)
+        members = await self.uow.memberships.list_for_project(project_id)
         return tuple(MemberDTO.from_orm(member) for member in members)
 
     async def list_roles(self, current_user: CurrentUser, project_id: UUID) -> tuple[RoleDTO, ...]:
         await self._access.require(project_id, current_user, Permission.PROJECT_READ)
-        return tuple(RoleDTO.from_orm(role) for role in await self._uow.roles.list_all())
+        return tuple(RoleDTO.from_orm(role) for role in await self.uow.roles.list_all())
 
     async def change_role(
         self, current_user: CurrentUser, project_id: UUID, user_id: UUID, role_key: str
@@ -67,7 +67,7 @@ class MemberService:
             raise OwnRoleChangeError({"project_id": str(project_id)})
         member = await self._get_member(project_id, user_id)
         self._access.require_grantable(granter, member.role.permissions, member.role.key)
-        role = await self._uow.roles.get_by_key(role_key)
+        role = await self.uow.roles.get_by_key(role_key)
         if role is None:
             raise RoleInvalidError({"role": role_key}, {"role": role_key})
         self._access.require_grantable(granter, role.permissions, role.key)
@@ -80,7 +80,7 @@ class MemberService:
         member.role_id = role.id
         member.role = role
         version = await self._access.record_change(project_id)
-        await self._uow.outbox.add(
+        await self.uow.outbox.add(
             ProjectEvents.membership_changed(
                 "member.role_changed",
                 project_id,
@@ -90,7 +90,7 @@ class MemberService:
                 role_key=role.key,
             )
         )
-        await self._uow.commit()
+        await self.uow.commit()
         await self._access.publish(project_id, user_id)
         log.info(
             "Роль участника изменена",
@@ -114,14 +114,14 @@ class MemberService:
         if not leaving:
             self._access.require_grantable(granter, member.role.permissions, member.role.key)
         await self._keep_an_owner(member)
-        await self._uow.memberships.delete(member)
+        await self.uow.memberships.delete(member)
         version = await self._access.record_change(project_id)
-        await self._uow.outbox.add(
+        await self.uow.outbox.add(
             ProjectEvents.membership_changed(
                 "member.removed", project_id, user_id, version, current_user.user_id
             )
         )
-        await self._uow.commit()
+        await self.uow.commit()
         await self._access.publish(project_id, user_id)
         log.info(
             "Участник вышел из проекта" if leaving else "Участник исключён из проекта",
@@ -136,14 +136,14 @@ class MemberService:
         self, current_user: CurrentUser, project_id: UUID
     ) -> tuple[str, frozenset[str], int]:
         await self._access.require(project_id, current_user, Permission.PROJECT_READ)
-        member = await self._uow.memberships.get(project_id, current_user.user_id)
+        member = await self.uow.memberships.get(project_id, current_user.user_id)
         if member is None:
             raise MemberNotFoundError(
                 {"project_id": str(project_id), "member_id": str(current_user.user_id)}
             )
         from src.core.db.models.project import Project
 
-        project = await self._uow._session.get(Project, project_id)
+        project = await self.uow._session.get(Project, project_id)
         if project is None:
             raise MemberNotFoundError({"project_id": str(project_id)})
         return member.role.key, frozenset(member.role.permissions), project.acl_version
@@ -154,31 +154,31 @@ class MemberService:
         await self._access.require(project_id, current_user, Permission.OWNERSHIP_MANAGE)
         if new_owner_user_id == current_user.user_id:
             raise OwnRoleChangeError({"project_id": str(project_id)})
-        new_member = await self._uow.memberships.get_for_update(project_id, new_owner_user_id)
+        new_member = await self.uow.memberships.get_for_update(project_id, new_owner_user_id)
         if new_member is None:
             raise MemberNotFoundError(
                 {"project_id": str(project_id), "member_id": str(new_owner_user_id)}
             )
-        old_member = await self._uow.memberships.get_for_update(project_id, current_user.user_id)
+        old_member = await self.uow.memberships.get_for_update(project_id, current_user.user_id)
         if old_member is None:
             raise MemberNotFoundError(
                 {"project_id": str(project_id), "member_id": str(current_user.user_id)}
             )
-        project = await self._uow.projects.get(project_id)
+        project = await self.uow.projects.get(project_id)
         if project is None:
             raise MemberNotFoundError({"project_id": str(project_id)})
-        roles = await self._uow.roles.list_all()
+        roles = await self.uow.roles.list_all()
         owner_role = next(r for r in roles if r.key == BuiltinRole.OWNER)
         admin_role = next(r for r in roles if r.key == BuiltinRole.ADMIN)
         new_member.role_id = owner_role.id
         old_member.role_id = admin_role.id
         version = await self._access.record_change(project_id)
-        await self._uow.outbox.add(
+        await self.uow.outbox.add(
             ProjectEvents.membership_changed(
                 "member.role_changed", project_id, new_owner_user_id, version, current_user.user_id
             )
         )
-        await self._uow.outbox.add(
+        await self.uow.outbox.add(
             ProjectEvents.membership_changed(
                 "member.role_changed",
                 project_id,
@@ -187,7 +187,7 @@ class MemberService:
                 current_user.user_id,
             )
         )
-        await self._uow.commit()
+        await self.uow.commit()
         await self._access.publish(project_id, new_owner_user_id)
         await self._access.publish(project_id, current_user.user_id)
         await self._notify_new_owner(current_user, project, new_owner_user_id)
@@ -233,7 +233,7 @@ class MemberService:
             )
 
     async def _get_member(self, project_id: UUID, user_id: UUID) -> Membership:
-        member = await self._uow.memberships.get_for_update(project_id, user_id)
+        member = await self.uow.memberships.get_for_update(project_id, user_id)
         if member is None:
             raise MemberNotFoundError({"project_id": str(project_id), "member_id": str(user_id)})
         return member
@@ -241,7 +241,7 @@ class MemberService:
     async def _keep_an_owner(self, member: Membership) -> None:
         if Permission.OWNERSHIP_MANAGE not in member.role.permissions:
             return
-        owners = await self._uow.memberships.lock_holders(
+        owners = await self.uow.memberships.lock_holders(
             member.project_id, Permission.OWNERSHIP_MANAGE
         )
         if set(owners) <= {member.user_id}:

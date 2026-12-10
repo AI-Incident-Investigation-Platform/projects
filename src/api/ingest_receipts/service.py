@@ -12,7 +12,7 @@ from src.core.security.exc import NotAuthenticatedError, ServiceScopeDeniedError
 class ReceiptService:
     def __init__(self, verifier: ServiceTokenVerifier, uow: UnitOfWork) -> None:
         self._verifier = verifier
-        self._uow = uow
+        self.uow = uow
 
     async def get(self, authorization: str | None, receipt_id: UUID) -> ReceiptResponse:
         scope = "projects.receipts.read"
@@ -22,7 +22,7 @@ class ReceiptService:
             raise NotAuthenticatedError({"reason": "service_token"}) from exc
         except kit.PermissionDeniedError as exc:
             raise ServiceScopeDeniedError({"scope": scope}) from exc
-        receipt = await self._uow.receipts.get(receipt_id)
+        receipt = await self.uow.receipts.get(receipt_id)
         if receipt is None:
             raise ReceiptNotFoundError({"receipt_id": str(receipt_id)})
         return ReceiptResponse(

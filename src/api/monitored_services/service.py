@@ -37,7 +37,7 @@ class CatalogConfig(Protocol):
 
 class MonitoredServiceService:
     def __init__(self, uow: UnitOfWork, access: ProjectAccess, config: CatalogConfig) -> None:
-        self._uow = uow
+        self.uow = uow
         self._access = access
         self._config = config
 
@@ -50,7 +50,7 @@ class MonitoredServiceService:
         per_page: int,
     ) -> Page[MonitoredServiceDTO]:
         await self._access.require(project_id, current_user, Permission.PROJECT_READ)
-        rows, total = await self._uow.services.list_for_project(
+        rows, total = await self.uow.services.list_for_project(
             project_id, environment_id, page, per_page
         )
         return Page.from_rows(rows, page, per_page, total, MonitoredServiceDTO.from_orm)
@@ -69,7 +69,7 @@ class MonitoredServiceService:
             repository_url=data.repository_url,
             health_url=data.health_url,
         )
-        self._uow.services.add(service)
+        self.uow.services.add(service)
         await self._flush_unique_name(data.name)
         await self._config.commit_catalog(current_user, project_id)
         return MonitoredServiceDTO.from_orm(service)
@@ -80,8 +80,8 @@ class MonitoredServiceService:
 
     async def delete_service(self, current_user: CurrentUser, service_id: UUID) -> None:
         service = await self._load(current_user, service_id, Permission.PROJECT_MANAGE)
-        await self._uow.services.delete(service)
-        await self._uow.commit()
+        await self.uow.services.delete(service)
+        await self.uow.commit()
 
     async def update_service(
         self, current_user: CurrentUser, service_id: UUID, changes: ServiceChanges
@@ -108,7 +108,7 @@ class MonitoredServiceService:
     async def _load(
         self, current_user: CurrentUser, service_id: UUID, permission: Permission
     ) -> MonitoredService:
-        service = await self._uow.services.get_by_id(service_id)
+        service = await self.uow.services.get_by_id(service_id)
         if service is None:
             raise ServiceNotFoundError({"service_id": str(service_id)})
         try:
@@ -119,7 +119,7 @@ class MonitoredServiceService:
         return service
 
     async def _require_environment(self, project_id: UUID, environment_id: UUID) -> None:
-        environment = await self._uow.environments.get_by_id(environment_id)
+        environment = await self.uow.environments.get_by_id(environment_id)
         if environment is None or environment.project_id != project_id:
             raise ServiceEnvironmentInvalidError(
                 {"project_id": str(project_id), "environment_id": str(environment_id)},
@@ -128,7 +128,7 @@ class MonitoredServiceService:
 
     async def _flush_unique_name(self, name: str) -> None:
         try:
-            await self._uow.flush()
+            await self.uow.flush()
         except IntegrityViolationError as exc:
             if exc.constraint == "uq_monitored_services_environment_id_name":
                 raise ServiceNameTakenError({"name": name}) from exc
@@ -138,7 +138,7 @@ class MonitoredServiceService:
         self, current_user: CurrentUser, service_id: UUID
     ) -> DependenciesResponse:
         service = await self._load(current_user, service_id, Permission.PROJECT_READ)
-        rows = await self._uow.dependencies.list_for_service(service.project_id, service_id)
+        rows = await self.uow.dependencies.list_for_service(service.project_id, service_id)
         return DependenciesResponse(
             items=[
                 DependencyResponse(
@@ -156,28 +156,28 @@ class MonitoredServiceService:
         service = await self._load(current_user, service_id, Permission.PROJECT_MANAGE)
         if service_id == to_service_id:
             raise DependencyInvalidError({"from_service_id": str(service_id)})
-        target = await self._uow.services.get_by_id(to_service_id)
+        target = await self.uow.services.get_by_id(to_service_id)
         if target is None or target.project_id != service.project_id:
             raise DependencyInvalidError({"to_service_id": str(to_service_id)})
-        await self._uow.dependencies.upsert(service.project_id, service_id, to_service_id, kind)
+        await self.uow.dependencies.upsert(service.project_id, service_id, to_service_id, kind)
         await self._config.catalog_changed(current_user, service.project_id)
 
     async def delete_dependency(
         self, current_user: CurrentUser, service_id: UUID, to_service_id: UUID
     ) -> None:
         service = await self._load(current_user, service_id, Permission.PROJECT_MANAGE)
-        await self._uow.dependencies.delete(service_id, to_service_id, None)
+        await self.uow.dependencies.delete(service_id, to_service_id, None)
         await self._config.catalog_changed(current_user, service.project_id)
 
     async def topology(
         self, current_user: CurrentUser, project_id: UUID, environment_id: UUID
     ) -> TopologyResponse:
         await self._access.require(project_id, current_user, Permission.PROJECT_READ)
-        services = await self._uow.services.list_all(project_id, environment_id, 1000)
+        services = await self.uow.services.list_all(project_id, environment_id, 1000)
         service_ids = {service.id for service in services}
         health = []
         for service in services:
-            row = await self._uow.health.get(service.id)
+            row = await self.uow.health.get(service.id)
             if row is None or row.expires_at <= datetime.now(UTC):
                 health.append(
                     ServiceHealthResponse(
@@ -205,7 +205,7 @@ class MonitoredServiceService:
                 evidence_source=edge.evidence_source,
                 last_observed_at=edge.last_observed_at,
             )
-            for edge in await self._uow.topology.list_edges(project_id)
+            for edge in await self.uow.topology.list_edges(project_id)
             if edge.from_service_id in service_ids and edge.to_service_id in service_ids
         ]
         return TopologyResponse(services=health, edges=edges, generated_at=datetime.now(UTC))
@@ -214,7 +214,7 @@ class MonitoredServiceService:
         self, current_user: CurrentUser, service_id: UUID
     ) -> ServiceHealthResponse:
         service = await self._load(current_user, service_id, Permission.PROJECT_READ)
-        row = await self._uow.health.get(service.id)
+        row = await self.uow.health.get(service.id)
         if row is None or row.expires_at <= datetime.now(UTC):
             return ServiceHealthResponse(
                 service_id=service.id,

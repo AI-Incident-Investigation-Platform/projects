@@ -12,7 +12,7 @@ from src.core.security.dto import CurrentUser
 
 class DeploymentReadService:
     def __init__(self, uow: UnitOfWork, access: ProjectAccess) -> None:
-        self._uow = uow
+        self.uow = uow
         self._access = access
 
     async def list_for_project(
@@ -25,7 +25,7 @@ class DeploymentReadService:
         per_page: int,
     ) -> Page[DeploymentDTO]:
         await self._access.require(project_id, current_user, Permission.PROJECT_READ)
-        rows, total = await self._uow.deployments.list_for_project(
+        rows, total = await self.uow.deployments.list_for_project(
             project_id, environment_id, service_id, page, per_page
         )
         return Page.from_rows(rows, page, per_page, total, DeploymentDTO.from_orm)
@@ -37,17 +37,17 @@ class DeploymentReadService:
         page: int,
         per_page: int,
     ) -> Page[DeploymentDTO]:
-        service = await self._uow.services.get_by_id(service_id)
+        service = await self.uow.services.get_by_id(service_id)
         if service is None:
             raise ServiceNotFoundError({"service_id": str(service_id)})
         await self._access.require(service.project_id, current_user, Permission.PROJECT_READ)
-        rows, total = await self._uow.deployments.list_for_project(
+        rows, total = await self.uow.deployments.list_for_project(
             service.project_id, service.environment_id, service_id, page, per_page
         )
         return Page.from_rows(rows, page, per_page, total, DeploymentDTO.from_orm)
 
     async def get(self, current_user: CurrentUser, deployment_id: UUID) -> DeploymentDTO:
-        deployment = await self._uow.deployments.get_by_id(deployment_id)
+        deployment = await self.uow.deployments.get_by_id(deployment_id)
         if deployment is None:
             raise DeploymentNotFoundError({"deployment_id": str(deployment_id)})
         await self._access.require(deployment.project_id, current_user, Permission.PROJECT_READ)

@@ -32,7 +32,7 @@ class ProjectConfigService:
     def __init__(
         self, uow: UnitOfWork, access: ProjectAccess, verifier: ServiceTokenVerifier
     ) -> None:
-        self._uow = uow
+        self.uow = uow
         self._access = access
         self._verifier = verifier
 
@@ -50,7 +50,7 @@ class ProjectConfigService:
             raise NotAuthenticatedError({"reason": "service_token"}) from exc
         except kit.PermissionDeniedError as exc:
             raise ServiceScopeDeniedError({"scope": scope}) from exc
-        row = await self._uow.config.get_by_id((project_id, version))
+        row = await self.uow.config.get_by_id((project_id, version))
         if row is None:
             raise ProjectConfigNotFoundError
         return ProjectConfigResponse.model_validate(row.payload)
@@ -125,7 +125,7 @@ class ProjectConfigService:
         self, configuration: ProjectConfigResponse, user: CurrentUser
     ) -> None:
         project_id = configuration.project_id
-        await self._uow.outbox.add(
+        await self.uow.outbox.add(
             MessageV1.event(
                 "catalog.changed",
                 "projects",
@@ -138,24 +138,24 @@ class ProjectConfigService:
                 actor=Actor(kind="user", id=str(user.user_id)),
             )
         )
-        await self._uow.commit()
+        await self.uow.commit()
 
     async def _latest(self, project_id: UUID) -> ProjectConfigResponse:
-        row = await self._uow.config.latest(project_id)
+        row = await self.uow.config.latest(project_id)
         if row is None:
             return ProjectConfigResponse(project_id=project_id, version=0)
         return ProjectConfigResponse.model_validate(row.payload)
 
     async def _lock_for_update(self, user: CurrentUser, project_id: UUID) -> ProjectConfigResponse:
         await self._access.require(project_id, user, Permission.PROJECT_MANAGE)
-        if await self._uow.projects.get_for_update(project_id) is None:
+        if await self.uow.projects.get_for_update(project_id) is None:
             raise ProjectNotFoundError({"project_id": str(project_id)})
         return await self._latest(project_id)
 
     async def _check_environment(self, project_id: UUID, environment_id: UUID | None) -> None:
         if environment_id is None:
             return
-        environment = await self._uow.environments.get_by_id(environment_id)
+        environment = await self.uow.environments.get_by_id(environment_id)
         if environment is None or environment.project_id != project_id:
             raise RuleEnvironmentInvalidError
 
@@ -169,7 +169,7 @@ class ProjectConfigService:
     async def _catalog(self, project_id: UUID) -> list[CatalogService]:
         return [
             CatalogService(id=id_, external_names=external_names)
-            for id_, external_names in await self._uow.services.catalog_entries(project_id)
+            for id_, external_names in await self.uow.services.catalog_entries(project_id)
         ]
 
     async def _publish(
@@ -182,14 +182,14 @@ class ProjectConfigService:
         configuration.version += 1
         project_id = configuration.project_id
         configuration.services = await self._catalog(project_id) if services is None else services
-        self._uow.config.add(
+        self.uow.config.add(
             ProjectConfigSnapshot(
                 project_id=project_id,
                 version=configuration.version,
                 payload=configuration.model_dump(mode="json"),
             )
         )
-        await self._uow.outbox.add(
+        await self.uow.outbox.add(
             MessageV1.event(
                 "config.changed",
                 "projects",
@@ -202,4 +202,4 @@ class ProjectConfigService:
                 actor=Actor(kind="user", id=str(user.user_id)),
             )
         )
-        await self._uow.commit()
+        await self.uow.commit()

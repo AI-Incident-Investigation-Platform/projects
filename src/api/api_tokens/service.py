@@ -24,7 +24,7 @@ log = logging.getLogger(__name__)
 
 class ApiTokenService:
     def __init__(self, uow: UnitOfWork, access: ProjectAccess, cache: ApiTokenCache) -> None:
-        self._uow = uow
+        self.uow = uow
         self._access = access
         self._cache = cache
 
@@ -32,7 +32,7 @@ class ApiTokenService:
         self, current_user: CurrentUser, project_id: UUID, page: int, per_page: int
     ) -> Page[ApiTokenDTO]:
         await self._access.require(project_id, current_user, Permission.API_TOKEN_MANAGE)
-        rows, total = await self._uow.api_tokens.list_for_project(project_id, page, per_page)
+        rows, total = await self.uow.api_tokens.list_for_project(project_id, page, per_page)
         return Page.from_rows(rows, page, per_page, total, ApiTokenDTO.from_orm)
 
     async def issue_token(
@@ -41,7 +41,7 @@ class ApiTokenService:
         await self._access.require(project_id, current_user, Permission.API_TOKEN_MANAGE)
         if data.expires_at is not None and data.expires_at <= datetime.now(UTC):
             raise ApiTokenExpiryInvalidError({"project_id": str(project_id)})
-        environment = await self._uow.environments.get_by_id(data.environment_id)
+        environment = await self.uow.environments.get_by_id(data.environment_id)
         if environment is None or environment.project_id != project_id:
             raise ApiTokenEnvironmentInvalidError(
                 {"project_id": str(project_id), "environment_id": str(data.environment_id)},
@@ -58,8 +58,8 @@ class ApiTokenService:
             created_by=current_user.user_id,
             expires_at=data.expires_at,
         )
-        self._uow.api_tokens.add(token)
-        await self._uow.commit()
+        self.uow.api_tokens.add(token)
+        await self.uow.commit()
         await self._cache.refresh(token.token_hash)
         log.info(
             "Выпущен API-токен проекта",
@@ -76,13 +76,13 @@ class ApiTokenService:
     ) -> None:
         """Отзывает токен; повторный отзыв ничего не меняет. Строка остаётся для истории."""
         await self._access.require(project_id, current_user, Permission.API_TOKEN_MANAGE)
-        token = await self._uow.api_tokens.get_in_project(project_id, token_id)
+        token = await self.uow.api_tokens.get_in_project(project_id, token_id)
         if token is None:
             raise ApiTokenNotFoundError({"token_id": str(token_id)})
         if token.revoked_at is not None:
             return
         token.revoked_at = datetime.now(UTC)
-        await self._uow.commit()
+        await self.uow.commit()
         # ingest увидит отзыв сразу; упала запись — старая устареет за 5 секунд
         await self._cache.refresh(token.token_hash)
         log.info(

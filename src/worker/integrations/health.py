@@ -6,13 +6,13 @@ from src.worker.integrations.schemas import ServiceHealthChangedData
 
 class ServiceHealthService:
     def __init__(self, uow: UnitOfWork) -> None:
-        self._uow = uow
+        self.uow = uow
 
     async def record(self, project_id: UUID, data: ServiceHealthChangedData) -> None:
-        service = await self._uow.services.get_by_id(data.service_id)
+        service = await self.uow.services.get_by_id(data.service_id)
         if service is None or service.project_id != project_id:
             return
-        await self._uow.health.upsert(
+        await self.uow.health.upsert(
             service.id,
             data.status,
             data.error_rate_pct,
@@ -20,4 +20,4 @@ class ServiceHealthService:
             updated_at=data.observed_at,
             expires_at=data.expires_at,
         )
-        await self._uow.commit()
+        await self.uow.commit()

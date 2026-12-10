@@ -12,7 +12,7 @@ from src.core.db.uow import UnitOfWork
 
 class DeploymentService:
     def __init__(self, uow: UnitOfWork) -> None:
-        self._uow = uow
+        self.uow = uow
 
     async def record(
         self, message: MessageV1, receipt_id: UUID, environment_id: UUID, deployment: DeploymentData
@@ -28,34 +28,34 @@ class DeploymentService:
         ):
             raise ValueError("Неизвестная версия жизненного цикла проекта")
 
-        if not await self._uow.inbox.accept(message.type, message):
+        if not await self.uow.inbox.accept(message.type, message):
             return
         if (
             message.lifecycle_version < ACTIVE_LIFECYCLE_VERSION
             or (message.expires_at is not None and message.expires_at <= datetime.now(UTC))
-            or await self._uow.deletions.get_by_id(deployment.project_id) is not None
+            or await self.uow.deletions.get_by_id(deployment.project_id) is not None
         ):
-            await self._uow.commit()
+            await self.uow.commit()
             return
 
-        services = await self._uow.services.list_by_ids(
+        services = await self.uow.services.list_by_ids(
             deployment.project_id, deployment.environment_id, (deployment.service_id,)
         )
         if not services:
             await self._reject(receipt_id, deployment.project_id)
             raise ValueError("Сервис выкатки отсутствует в проекте и окружении")
-        outcome = await self._uow.deployments.record(deployment)
+        outcome = await self.uow.deployments.record(deployment)
         if outcome is None:
             await self._reject(receipt_id, deployment.project_id)
             raise ValueError("Ключ источника выкатки уже использован с другими данными")
-        self._uow.receipts.add(
+        self.uow.receipts.add(
             DeploymentReceipt(
                 receipt_id=receipt_id,
                 project_id=deployment.project_id,
                 status=ReceiptStatus(outcome),
             )
         )
-        await self._uow.commit()
+        await self.uow.commit()
 
     async def _reject(self, receipt_id: UUID, project_id: UUID) -> None:
         """Постоянная ошибка обработки: квитанция `rejected` до отхода в dead letter.
@@ -63,9 +63,9 @@ class DeploymentService:
         Источник уже получил `202` и `receipt_id`; без этой записи он читал бы
         `404` навсегда. Сообщение всё равно уходит в dead letter для разбора.
         """
-        self._uow.receipts.add(
+        self.uow.receipts.add(
             DeploymentReceipt(
                 receipt_id=receipt_id, project_id=project_id, status=ReceiptStatus.REJECTED
             )
         )
-        await self._uow.commit()
+        await self.uow.commit()
