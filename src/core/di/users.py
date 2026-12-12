@@ -15,6 +15,7 @@ class UsersProvider(Provider):
     async def get_client(self) -> AsyncIterator[UsersClient]:
         # Service балансирует соединения: короткий keep-alive даёт трафик новым подам users
         async with httpx.AsyncClient(
-            timeout=cfg.users.timeout_seconds, limits=httpx.Limits(keepalive_expiry=30)
+            timeout=cfg.users.timeout_seconds,
+            limits=httpx.Limits(keepalive_expiry=cfg.users.http_keepalive_seconds),
         ) as http:
             yield UsersClient(http)

@@ -51,6 +51,7 @@ class Database(BaseModel):
 
 
 class Cache(BaseModel):
+    api_token_ttl_seconds: int = Field(default=600, ge=1)
     host: str = ""
     port: int = 6379
     password: str = ""
@@ -74,6 +75,7 @@ class Auth(BaseModel):
     issuer: str = "auth"
     audience: str = "aiip"
     jwks_timeout_seconds: float = Field(default=2, gt=0)
+    http_keepalive_seconds: float = Field(default=30, gt=0)
     # неизвестный kid перечитывает JWKS не чаще раза в этот интервал: чужой токен не заваливает auth
     jwks_refresh_interval_seconds: int = Field(default=30, ge=1)
     # пропуск живой сессии ведёт auth в своём префиксе кэша
@@ -86,6 +88,7 @@ class Auth(BaseModel):
 class Users(BaseModel):
     url: str = "http://users.apps:8004"
     timeout_seconds: float = Field(default=2, gt=0)
+    http_keepalive_seconds: float = Field(default=30, gt=0)
 
 
 class Rabbitmq(BaseModel):

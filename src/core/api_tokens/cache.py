@@ -10,6 +10,7 @@ from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
 from src.core.access.acl import ACTIVE_LIFECYCLE_VERSION
+from src.core.config import cfg
 from src.core.db.exc import DatabaseUnavailableError
 from src.core.db.models.api_token import ApiToken
 from src.core.db.uow import CacheUnitOfWork
@@ -18,7 +19,6 @@ log = logging.getLogger(__name__)
 
 FRESHNESS_MS = 5_000
 UNKNOWN_FRESHNESS_MS = 1_000
-CACHE_TTL_SECONDS = 600
 # отзыв необратим, поэтому версия токена выводится из состояния, а не хранится
 ACTIVE_VERSION = 1
 REVOKED_VERSION = 2
@@ -82,7 +82,7 @@ class ApiTokenCache:
         try:
             await self._store(
                 keys=[f"{TOKEN_PREFIX}{token_hash}"],
-                args=[json.dumps(snapshot), CACHE_TTL_SECONDS],
+                args=[json.dumps(snapshot), cfg.cache.api_token_ttl_seconds],
             )
         except RedisError:
             # снимок верен и без кэша: следующая проверка снова придёт сюда

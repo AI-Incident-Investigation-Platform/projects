@@ -2,6 +2,7 @@
 port = 8003
 
 [auth]
+http_keepalive_seconds = 30
 jwks_url = "http://auth.apps:8001/.well-known/jwks.json"
 allowed_origins = ["http://localhost", "https://localhost"]
 
@@ -17,6 +18,7 @@ postgres_username = "projects"
 postgres_password = "change-me"
 
 [cache]
+api_token_ttl_seconds = 600
 host = "dragonfly"
 port = 6379
 password = "change-me"
@@ -28,3 +30,7 @@ otlp_endpoint = "http://alloy.infra:4318"
 
 [rabbitmq]
 url = "amqp://projects:change-me@rabbitmq.infra:5672/aiip"
+
+[users]
+timeout_seconds = 2
+http_keepalive_seconds = 30
