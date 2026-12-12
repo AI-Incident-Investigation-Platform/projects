@@ -8,13 +8,13 @@ from src.api.exc.monitored_services import (
     ServiceNameTakenError,
     ServiceNotFoundError,
 )
-from src.api.monitored_services.dto import ServiceChanges, ServiceInput
-from src.api.monitored_services.v1.schemas import (
-    DependenciesResponse,
-    DependencyResponse,
-    ServiceHealthResponse,
-    TopologyEdgeResponse,
-    TopologyResponse,
+from src.api.monitored_services.dto import (
+    Dependency,
+    ServiceChanges,
+    ServiceHealth,
+    ServiceInput,
+    Topology,
+    TopologyEdge,
 )
 from src.core.access.exc import ProjectNotFoundError
 from src.core.access.service import ProjectAccess
@@ -136,19 +136,10 @@ class MonitoredServiceService:
 
     async def list_dependencies(
         self, current_user: CurrentUser, service_id: UUID
-    ) -> DependenciesResponse:
+    ) -> tuple[Dependency, ...]:
         service = await self._load(current_user, service_id, Permission.PROJECT_READ)
         rows = await self.uow.dependencies.list_for_service(service.project_id, service_id)
-        return DependenciesResponse(
-            items=[
-                DependencyResponse(
-                    from_service_id=row.from_service_id,
-                    to_service_id=row.to_service_id,
-                    kind=row.kind,
-                )
-                for row in rows
-            ]
-        )
+        return tuple(Dependency(row.from_service_id, row.to_service_id, row.kind) for row in rows)
 
     async def set_dependency(
         self, current_user: CurrentUser, service_id: UUID, to_service_id: UUID, kind: str
@@ -171,7 +162,7 @@ class MonitoredServiceService:
 
     async def topology(
         self, current_user: CurrentUser, project_id: UUID, environment_id: UUID
-    ) -> TopologyResponse:
+    ) -> Topology:
         await self._access.require(project_id, current_user, Permission.PROJECT_READ)
         services = await self.uow.services.list_all(project_id, environment_id, 1000)
         service_ids = {service.id for service in services}
@@ -180,7 +171,7 @@ class MonitoredServiceService:
             row = await self.uow.health.get(service.id)
             if row is None or row.expires_at <= datetime.now(UTC):
                 health.append(
-                    ServiceHealthResponse(
+                    ServiceHealth(
                         service_id=service.id,
                         status="unknown",
                         error_rate_pct=None,
@@ -190,7 +181,7 @@ class MonitoredServiceService:
                 )
             else:
                 health.append(
-                    ServiceHealthResponse(
+                    ServiceHealth(
                         service_id=row.service_id,
                         status=row.status,
                         error_rate_pct=row.error_rate_pct,
@@ -198,8 +189,8 @@ class MonitoredServiceService:
                         updated_at=row.updated_at,
                     )
                 )
-        edges = [
-            TopologyEdgeResponse(
+        edges = tuple(
+            TopologyEdge(
                 from_service_id=edge.from_service_id,
                 to_service_id=edge.to_service_id,
                 evidence_source=edge.evidence_source,
@@ -207,23 +198,21 @@ class MonitoredServiceService:
             )
             for edge in await self.uow.topology.list_edges(project_id)
             if edge.from_service_id in service_ids and edge.to_service_id in service_ids
-        ]
-        return TopologyResponse(services=health, edges=edges, generated_at=datetime.now(UTC))
+        )
+        return Topology(services=tuple(health), edges=edges, generated_at=datetime.now(UTC))
 
-    async def service_health(
-        self, current_user: CurrentUser, service_id: UUID
-    ) -> ServiceHealthResponse:
+    async def service_health(self, current_user: CurrentUser, service_id: UUID) -> ServiceHealth:
         service = await self._load(current_user, service_id, Permission.PROJECT_READ)
         row = await self.uow.health.get(service.id)
         if row is None or row.expires_at <= datetime.now(UTC):
-            return ServiceHealthResponse(
+            return ServiceHealth(
                 service_id=service.id,
                 status="unknown",
                 error_rate_pct=None,
                 latency_p95_ms=None,
                 updated_at=datetime.now(UTC),
             )
-        return ServiceHealthResponse(
+        return ServiceHealth(
             service_id=row.service_id,
             status=row.status,
             error_rate_pct=row.error_rate_pct,

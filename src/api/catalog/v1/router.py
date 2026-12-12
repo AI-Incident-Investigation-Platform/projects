@@ -19,4 +19,4 @@ async def get_catalog(
 ) -> CatalogResponse:
     catalog = await service.get(authorization, project_id)
     response.headers["Cache-Control"] = "no-store"
-    return catalog
+    return CatalogResponse.model_validate(catalog, from_attributes=True)

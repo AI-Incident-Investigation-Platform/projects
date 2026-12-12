@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from datetime import datetime
 from uuid import UUID
 
 
@@ -26,3 +27,34 @@ class ServiceChanges:
     description: str | None = None
     repository_url: str | None = None
     health_url: str | None = None
+
+
+@dataclass(frozen=True)
+class Dependency:
+    from_service_id: UUID
+    to_service_id: UUID
+    kind: str
+
+
+@dataclass(frozen=True)
+class ServiceHealth:
+    service_id: UUID
+    status: str
+    error_rate_pct: float | None
+    latency_p95_ms: float | None
+    updated_at: datetime
+
+
+@dataclass(frozen=True)
+class TopologyEdge:
+    from_service_id: UUID
+    to_service_id: UUID
+    evidence_source: str
+    last_observed_at: datetime | None
+
+
+@dataclass(frozen=True)
+class Topology:
+    services: tuple[ServiceHealth, ...]
+    edges: tuple[TopologyEdge, ...]
+    generated_at: datetime

@@ -10,13 +10,12 @@ from src.api.exc.project_config import (
     ProjectConfigNotFoundError,
     RuleEnvironmentInvalidError,
 )
-from src.api.project_config.v1.schemas import (
+from src.api.project_config.snapshot_payload import (
     AlertRule,
-    AlertRulePatch,
     AlertRuleWrite,
     Budgets,
     CatalogService,
-    ProjectConfigResponse,
+    ProjectConfigSnapshotPayload,
 )
 from src.core.access.acl import ACTIVE_LIFECYCLE_VERSION
 from src.core.access.exc import ProjectNotFoundError
@@ -36,13 +35,13 @@ class ProjectConfigService:
         self._access = access
         self._verifier = verifier
 
-    async def get(self, user: CurrentUser, project_id: UUID) -> ProjectConfigResponse:
+    async def get(self, user: CurrentUser, project_id: UUID) -> ProjectConfigSnapshotPayload:
         await self._access.require(project_id, user, Permission.PROJECT_READ)
         return await self._latest(project_id)
 
     async def snapshot(
         self, authorization: str | None, project_id: UUID, version: int
-    ) -> ProjectConfigResponse:
+    ) -> ProjectConfigSnapshotPayload:
         scope = "projects.config.read"
         try:
             await self._verifier.verify(authorization, scope)
@@ -53,7 +52,7 @@ class ProjectConfigService:
         row = await self.uow.config.get_by_id((project_id, version))
         if row is None:
             raise ProjectConfigNotFoundError
-        return ProjectConfigResponse.model_validate(row.payload)
+        return ProjectConfigSnapshotPayload.model_validate(row.payload)
 
     async def get_rule(self, user: CurrentUser, project_id: UUID, rule_id: UUID) -> AlertRule:
         configuration = await self.get(user, project_id)
@@ -77,14 +76,12 @@ class ProjectConfigService:
         return rule
 
     async def update_rule(
-        self, user: CurrentUser, project_id: UUID, rule_id: UUID, body: AlertRulePatch
+        self, user: CurrentUser, project_id: UUID, rule_id: UUID, changes: dict[str, object]
     ) -> AlertRule:
         configuration = await self._lock_for_update(user, project_id)
         index = self._rule_index(configuration, rule_id)
         previous = configuration.rules[index]
-        rule = AlertRule.model_validate(
-            {**previous.model_dump(), **body.model_dump(exclude_unset=True)}
-        )
+        rule = AlertRule.model_validate({**previous.model_dump(), **changes})
         if rule == previous:
             return previous
         await self._check_environment(project_id, rule.environment_id)
@@ -122,7 +119,7 @@ class ProjectConfigService:
         await self._emit_catalog_changed(configuration, user)
 
     async def _emit_catalog_changed(
-        self, configuration: ProjectConfigResponse, user: CurrentUser
+        self, configuration: ProjectConfigSnapshotPayload, user: CurrentUser
     ) -> None:
         project_id = configuration.project_id
         await self.uow.outbox.add(
@@ -140,13 +137,15 @@ class ProjectConfigService:
         )
         await self.uow.commit()
 
-    async def _latest(self, project_id: UUID) -> ProjectConfigResponse:
+    async def _latest(self, project_id: UUID) -> ProjectConfigSnapshotPayload:
         row = await self.uow.config.latest(project_id)
         if row is None:
-            return ProjectConfigResponse(project_id=project_id, version=0)
-        return ProjectConfigResponse.model_validate(row.payload)
+            return ProjectConfigSnapshotPayload(project_id=project_id, version=0)
+        return ProjectConfigSnapshotPayload.model_validate(row.payload)
 
-    async def _lock_for_update(self, user: CurrentUser, project_id: UUID) -> ProjectConfigResponse:
+    async def _lock_for_update(
+        self, user: CurrentUser, project_id: UUID
+    ) -> ProjectConfigSnapshotPayload:
         await self._access.require(project_id, user, Permission.PROJECT_MANAGE)
         if await self.uow.projects.get_for_update(project_id) is None:
             raise ProjectNotFoundError({"project_id": str(project_id)})
@@ -160,7 +159,7 @@ class ProjectConfigService:
             raise RuleEnvironmentInvalidError
 
     @staticmethod
-    def _rule_index(configuration: ProjectConfigResponse, rule_id: UUID) -> int:
+    def _rule_index(configuration: ProjectConfigSnapshotPayload, rule_id: UUID) -> int:
         for index, rule in enumerate(configuration.rules):
             if rule.id == rule_id:
                 return index
@@ -174,7 +173,7 @@ class ProjectConfigService:
 
     async def _publish(
         self,
-        configuration: ProjectConfigResponse,
+        configuration: ProjectConfigSnapshotPayload,
         user: CurrentUser,
         *,
         services: list[CatalogService] | None = None,

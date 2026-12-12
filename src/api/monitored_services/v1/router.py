@@ -113,7 +113,8 @@ async def list_dependencies(
     service: FromDishka[MonitoredServiceService],
     current_user: FromDishka[CurrentUser],
 ) -> DependenciesResponse:
-    return await service.list_dependencies(current_user, service_id)
+    items = await service.list_dependencies(current_user, service_id)
+    return DependenciesResponse.model_validate({"items": items}, from_attributes=True)
 
 
 @router.put("/services/{service_id}/dependencies/{to_service_id}", status_code=204)
@@ -144,7 +145,8 @@ async def get_topology(
     service: FromDishka[MonitoredServiceService],
     current_user: FromDishka[CurrentUser],
 ) -> TopologyResponse:
-    return await service.topology(current_user, project_id, environment_id)
+    topology = await service.topology(current_user, project_id, environment_id)
+    return TopologyResponse.model_validate(topology, from_attributes=True)
 
 
 @router.get("/services/{service_id}/health")
@@ -153,4 +155,5 @@ async def get_service_health(
     service: FromDishka[MonitoredServiceService],
     current_user: FromDishka[CurrentUser],
 ) -> ServiceHealthResponse:
-    return await service.service_health(current_user, service_id)
+    health = await service.service_health(current_user, service_id)
+    return ServiceHealthResponse.model_validate(health, from_attributes=True)

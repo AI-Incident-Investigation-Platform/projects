@@ -4,7 +4,7 @@ from aiip_kit import errors as kit
 from aiip_kit.service_auth.verifier import ServiceTokenVerifier
 
 from src.api.exc.ingest_receipts import ReceiptNotFoundError
-from src.api.ingest_receipts.v1.schemas import ReceiptResponse
+from src.api.ingest_receipts.dto import Receipt
 from src.core.db.uow import UnitOfWork
 from src.core.security.exc import NotAuthenticatedError, ServiceScopeDeniedError
 
@@ -14,7 +14,7 @@ class ReceiptService:
         self._verifier = verifier
         self.uow = uow
 
-    async def get(self, authorization: str | None, receipt_id: UUID) -> ReceiptResponse:
+    async def get(self, authorization: str | None, receipt_id: UUID) -> Receipt:
         scope = "projects.receipts.read"
         try:
             await self._verifier.verify(authorization, scope)
@@ -25,9 +25,9 @@ class ReceiptService:
         receipt = await self.uow.receipts.get(receipt_id)
         if receipt is None:
             raise ReceiptNotFoundError({"receipt_id": str(receipt_id)})
-        return ReceiptResponse(
+        return Receipt(
             receipt_id=receipt.receipt_id,
             project_id=receipt.project_id,
-            status=receipt.status.value,
+            status=receipt.status,
             created_at=receipt.created_at,
         )

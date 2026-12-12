@@ -141,9 +141,7 @@ class MemberService:
             raise MemberNotFoundError(
                 {"project_id": str(project_id), "member_id": str(current_user.user_id)}
             )
-        from src.core.db.models.project import Project
-
-        project = await self.uow._session.get(Project, project_id)
+        project = await self.uow.projects.get(project_id)
         if project is None:
             raise MemberNotFoundError({"project_id": str(project_id)})
         return member.role.key, frozenset(member.role.permissions), project.acl_version

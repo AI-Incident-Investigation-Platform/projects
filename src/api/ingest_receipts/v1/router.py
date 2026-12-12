@@ -19,4 +19,4 @@ async def get_receipt(
 ) -> ReceiptResponse:
     receipt = await service.get(authorization, receipt_id)
     response.headers["Cache-Control"] = "no-store"
-    return receipt
+    return ReceiptResponse.model_validate(receipt, from_attributes=True)

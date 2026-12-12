@@ -5,13 +5,8 @@ from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter, Header, Query, Response
 
 from src.api.project_config.service import ProjectConfigService
-from src.api.project_config.v1.schemas import (
-    AlertRule,
-    AlertRulePatch,
-    AlertRuleWrite,
-    Budgets,
-    ProjectConfigResponse,
-)
+from src.api.project_config.snapshot_payload import AlertRule, AlertRuleWrite, Budgets
+from src.api.project_config.v1.schemas import AlertRulePatch, ProjectConfigResponse
 from src.core.security.dto import CurrentUser
 
 router = APIRouter(prefix="/projects/{project_id}", tags=["projects"], route_class=DishkaRoute)
@@ -22,7 +17,8 @@ internal_router = APIRouter(tags=["internal"], route_class=DishkaRoute)
 async def get_config(
     project_id: UUID, user: FromDishka[CurrentUser], service: FromDishka[ProjectConfigService]
 ) -> ProjectConfigResponse:
-    return await service.get(user, project_id)
+    configuration = await service.get(user, project_id)
+    return ProjectConfigResponse.model_validate(configuration, from_attributes=True)
 
 
 @router.get("/alert-rules")
@@ -60,7 +56,7 @@ async def update_rule(
     user: FromDishka[CurrentUser],
     service: FromDishka[ProjectConfigService],
 ) -> AlertRule:
-    return await service.update_rule(user, project_id, rule_id, body)
+    return await service.update_rule(user, project_id, rule_id, body.model_dump(exclude_unset=True))
 
 
 @router.delete("/alert-rules/{rule_id}", status_code=204)
@@ -100,4 +96,4 @@ async def get_snapshot(
 ) -> ProjectConfigResponse:
     snapshot = await service.snapshot(authorization, project_id, version)
     response.headers["Cache-Control"] = "no-store"
-    return snapshot
+    return ProjectConfigResponse.model_validate(snapshot, from_attributes=True)
