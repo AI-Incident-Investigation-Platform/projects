@@ -64,8 +64,6 @@ class AclStore:
         observed_at_ms = time.time_ns() // 1_000_000
         try:
             entry = await self.uow.projects.get_acl(project_id, user_id)
-            deletion = await self.uow.deletions.get_by_id(project_id)
-            deletion_version = deletion.lifecycle_version if deletion is not None else None
         except DatabaseUnavailableError as exc:
             raise DependencyUnavailableError("postgres") from exc
         finally:
@@ -85,6 +83,7 @@ class AclStore:
                 observed_at_ms=observed_at_ms,
                 fresh_until_ms=observed_at_ms + FRESHNESS_MS,
             )
+        deletion_version = entry.deletion_version
         return AclSnapshot(
             project_id=project_id,
             user_id=user_id,

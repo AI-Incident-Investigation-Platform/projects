@@ -4,6 +4,11 @@ from uuid import UUID
 from pydantic import BaseModel
 
 
+class RecipientsResponse(BaseModel):
+    acl_version: int
+    user_ids: tuple[UUID, ...]
+
+
 class AclMemberResponse(BaseModel):
     role_key: str
     version: int

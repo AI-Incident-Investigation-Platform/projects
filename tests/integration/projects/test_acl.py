@@ -16,6 +16,24 @@ from tests.support.tokens import issue_access_token, issue_service_token
 ACL_URL = "/internal/v1/acl"
 
 
+@pytest.mark.case(id="ACL-005")
+async def test_recipients(client: AsyncClient, sign_in: SignIn) -> None:
+    owner = await sign_in()
+    project = await create_project(client, owner.headers, "shop")
+    url = f"{ACL_URL}/recipients"
+    params = {"project_id": project["id"]}
+    assert (await client.get(url, params=params)).status_code == 401
+    other = await client.get(url, params=params, headers=service_headers(["projects.acl.read"]))
+    assert other.status_code == 403
+    token = issue_service_token("notifications", "projects", ["projects.acl.read"])
+    headers = {"Authorization": f"Bearer {token}"}
+    result = await client.get(url, params=params, headers=headers)
+    assert result.headers["cache-control"] == "no-store"
+    assert result.json() == {"acl_version": 1, "user_ids": [str(owner.user_id)]}
+    missing = await client.get(url, params={"project_id": str(uuid7())}, headers=headers)
+    assert missing.json() == {"acl_version": 0, "user_ids": []}
+
+
 def service_headers(scopes: list[str], audience: str = "projects") -> dict[str, str]:
     return {"Authorization": f"Bearer {issue_service_token('incidents', audience, scopes)}"}
 

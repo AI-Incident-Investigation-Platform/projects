@@ -1,4 +1,11 @@
 from dataclasses import dataclass
+from uuid import UUID
+
+
+@dataclass(frozen=True)
+class RecipientsDTO:
+    acl_version: int
+    user_ids: tuple[UUID, ...]
 
 
 @dataclass(frozen=True)
@@ -9,3 +16,4 @@ class AclEntryDTO:
     role_key: str | None
     role_version: int | None
     permissions: tuple[str, ...]
+    deletion_version: int | None

@@ -51,6 +51,14 @@ async def test_project_stays_deleting_until_all_participants_acknowledge(
         headers={"Authorization": f"Bearer {token}"},
     )
     assert acl.json()["project_state"] == "deleting"
+    assert acl.json()["lifecycle_version"] == version
+    listed = (await client.get("/api/v1/projects", headers=owner.headers)).json()
+    assert listed["items"] == []
+    assert listed["total"] == listed["pages"] == 0
+    other = await create_project(client, owner.headers, "second")
+    listed = (await client.get("/api/v1/projects?per_page=1", headers=owner.headers)).json()
+    assert [item["id"] for item in listed["items"]] == [other["id"]]
+    assert listed["total"] == listed["pages"] == 1
 
     await db.execute(
         update(ProjectDeletion)

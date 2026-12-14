@@ -2,7 +2,7 @@ from uuid import UUID
 
 from sqlalchemy import func, select, true, update
 
-from src.core.db.dto.acl import AclEntryDTO
+from src.core.db.dto.acl import AclEntryDTO, RecipientsDTO
 from src.core.db.dto.project import ProjectDTO
 from src.core.db.models.membership import Membership
 from src.core.db.models.project import Project
@@ -13,6 +13,21 @@ from src.core.db.repositories.base import BaseRepository
 
 class ProjectRepository(BaseRepository[Project]):
     model = Project
+
+    async def recipients(self, project_id: UUID) -> RecipientsDTO:
+        query = (
+            select(Project.acl_version, func.array_agg(Membership.user_id))
+            .join(Membership, Membership.project_id == Project.id)
+            .where(
+                Project.id == project_id,
+                ~select(ProjectDeletion.project_id)
+                .where(ProjectDeletion.project_id == Project.id)
+                .exists(),
+            )
+            .group_by(Project.id)
+        )
+        row = (await self._session.execute(query)).one_or_none()
+        return RecipientsDTO(0, ()) if row is None else RecipientsDTO(row[0], tuple(row[1]))
 
     async def get(self, project_id: UUID) -> Project | None:
         return await self._session.get(Project, project_id)
@@ -79,22 +94,30 @@ class ProjectRepository(BaseRepository[Project]):
     async def get_acl(self, project_id: UUID, user_id: UUID) -> AclEntryDTO | None:
         """Доступ пользователя к проекту; проекта нет — None."""
         query = (
-            select(Project.acl_version, Role.key, Role.version, Role.permissions)
+            select(
+                Project.acl_version,
+                Role.key,
+                Role.version,
+                Role.permissions,
+                ProjectDeletion.lifecycle_version,
+            )
             .select_from(Project)
             .outerjoin(
                 Membership,
                 (Membership.project_id == Project.id) & (Membership.user_id == user_id),
             )
             .outerjoin(Role, Role.id == Membership.role_id)
+            .outerjoin(ProjectDeletion, ProjectDeletion.project_id == Project.id)
             .where(Project.id == project_id)
         )
         row = (await self._session.execute(query)).one_or_none()
         if row is None:
             return None
-        acl_version, role_key, role_version, permissions = row
+        acl_version, role_key, role_version, permissions, deletion_version = row
         return AclEntryDTO(
             acl_version=acl_version,
             role_key=role_key,
             role_version=role_version,
             permissions=tuple(permissions or ()),
+            deletion_version=deletion_version,
         )

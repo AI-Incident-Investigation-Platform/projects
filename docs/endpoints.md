@@ -108,6 +108,7 @@ Gateway ограничивает сервис: 50 запросов/с, burst 100
 | `GET /ready` | kubelet: readiness | `200`, если доступны Postgres и Dragonfly; иначе `503` |
 | `GET /metrics` | Alloy | метрики Prometheus |
 | `GET /internal/v1/api-tokens/{sha256}` | `ingest` при промахе токена в Dragonfly (`aiip-kit`, `DragonflyApiTokenReader`) | `200` — снимок токена по `backend/decisions.md`, пункт 2, `Cache-Control: no-store`, заодно в Dragonfly; неизвестный digest — `404 api_token.unknown` и отрицательная запись на секунду. Scope `projects.tokens.read` |
+| `GET /internal/v1/acl/recipients?project_id={uuid}` | Только `notifications`, scope `projects.acl.read` | `200` `{acl_version, user_ids}`, `no-store`; отсутствующий или удаляемый проект — `0, []`. Без служебного JWT — `401`, другой сервис или scope — `403` |
 | `GET /internal/v1/projects/{project_id}/catalog` | `integrations`, MCP (`aiip-kit`) | `200` — сервисы проекта с `external_names` и связями; `Cache-Control: no-store`. Scope `projects.catalog.read` |
 | `GET /internal/v1/projects/{project_id}/investigation-context` | `incidents`, MCP (`aiip-kit`) | `200` — сервисы и выкатки за окно времени (`from`/`to`, `service_id` повторяется), выкатки с `commit_sha` и без `source_url`; `Cache-Control: no-store`. Scope `projects.config.read` |
 | `GET /internal/v1/ingest/receipts/{receipt_id}` | `incidents` — публичный путь квитанций `/api/v1/ingest/receipts/{id}` | `200` `{receipt_id, project_id, status: "stored"|"duplicate"|"rejected", created_at}`; неизвестная — `404 receipt.not_found`. Scope `projects.receipts.read` |

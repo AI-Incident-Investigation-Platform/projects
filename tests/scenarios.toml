@@ -383,6 +383,12 @@ layer = "integration"
 domain = "projects"
 
 [[scenario]]
+id = "ACL-005"
+title = "Только notifications получает состав активного проекта и версию доступа"
+layer = "integration"
+domain = "projects"
+
+[[scenario]]
 id = "INGEST-TOKEN-001"
 title = "GET /internal/v1/api-tokens/{sha256}: только служебный токен с projects.tokens.read; неизвестный digest — 404 и отрицательная запись на секунду"
 layer = "integration"
