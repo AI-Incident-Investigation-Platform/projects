@@ -1,11 +1,48 @@
+from datetime import UTC, datetime, timedelta
+from uuid import UUID, uuid7
+
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.db.enums import BuiltinRole
+from src.core.db.models import Membership, Role
 from tests.integration.conftest import Mailbox, SignIn, UsersDirectory
 from tests.integration.projects.test_projects import create_project
 from tests.support.members import add_member
+
+
+@pytest.mark.case(id="MEMBER-014")
+async def test_member_order_across_roles_and_equal_join_times(
+    client: AsyncClient, sign_in: SignIn, db: AsyncSession
+) -> None:
+    owner = await sign_in()
+    project = await create_project(client, owner.headers, "shop")
+    project_id = UUID(project["id"])
+    role_ids = {role.key: role.id for role in await db.scalars(select(Role))}
+    early = datetime(2026, 1, 1, tzinfo=UTC)
+    late = early + timedelta(days=1)
+    first, second, third = uuid7(), uuid7(), uuid7()
+    expected = [(second, "viewer", early), (third, "admin", early), (first, "viewer", late)]
+    for user_id, key, joined in reversed(expected):
+        db.add(
+            Membership(
+                project_id=project_id, user_id=user_id, role_id=role_ids[key], created_at=joined
+            )
+        )
+    await db.commit()
+
+    base = f"/api/v1/projects/{project_id}"
+    roles = (await client.get(f"{base}/roles", headers=owner.headers)).json()["items"]
+    by_key = {role["key"]: role for role in roles}
+    members = (await client.get(f"{base}/members", headers=owner.headers)).json()["items"]
+    assert len(members) == 4
+    for member, (user_id, key, joined) in zip(members[:3], expected, strict=True):
+        assert member["user_id"] == str(user_id)
+        assert member["role"] == by_key[key]
+        assert datetime.fromisoformat(member["joined_at"]) == joined
+    assert members[-1]["user_id"] == str(owner.user_id)
 
 
 @pytest.mark.case(id="MEMBER-001")

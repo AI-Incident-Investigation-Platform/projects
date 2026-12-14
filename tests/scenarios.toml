@@ -263,6 +263,12 @@ layer = "integration"
 domain = "projects"
 
 [[scenario]]
+id = "MEMBER-014"
+title = "Участники разных ролей упорядочены по дате вступления и ID, права и даты соответствуют каждому участнику"
+layer = "integration"
+domain = "projects"
+
+[[scenario]]
 id = "MEMBER-001"
 title = "Роль меняет участник с member.manage и только в пределах своих прав: свою — нельзя, admin не трогает owner'а и не делает owner'ов"
 layer = "integration"

@@ -37,7 +37,7 @@ async def test_creator_becomes_owner_and_sees_project(client: AsyncClient, sign_
     assert project["created_at"].endswith("Z")
     assert updated.status_code == 200
     assert updated.json()["slug"] == "payments-core"
-    assert [item["id"] for item in listed.json()["items"]] == [project["id"]]
+    assert listed.json()["items"] == [renamed.json()]
 
 
 @pytest.mark.case(id="PROJ-002")

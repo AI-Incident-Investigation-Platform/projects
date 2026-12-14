@@ -1,9 +1,9 @@
-from collections.abc import Sequence
 from uuid import UUID
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, true, update
 
 from src.core.db.dto.acl import AclEntryDTO
+from src.core.db.dto.project import ProjectDTO
 from src.core.db.models.membership import Membership
 from src.core.db.models.project import Project
 from src.core.db.models.project_deletion import ProjectDeletion
@@ -25,27 +25,41 @@ class ProjectRepository(BaseRepository[Project]):
 
     async def list_for_member(
         self, user_id: UUID, page: int, per_page: int
-    ) -> tuple[Sequence[Project], int]:
-        member = (
-            Membership.user_id == user_id,
-            ~select(ProjectDeletion.project_id)
-            .where(ProjectDeletion.project_id == Project.id)
-            .exists(),
+    ) -> tuple[tuple[ProjectDTO, ...], int]:
+        memberships = Membership.__table__.c
+        deleted = ProjectDeletion.__table__.c
+        projects = Project.__table__.c
+        visible = (
+            select(memberships.project_id)
+            .outerjoin(ProjectDeletion.__table__, deleted.project_id == memberships.project_id)
+            .where(memberships.user_id == user_id, deleted.project_id.is_(None))
+            .cte("visible")
         )
-        total = await self._session.scalar(
-            select(func.count(Project.id))
-            .join(Membership, Membership.project_id == Project.id)
-            .where(*member)
-        )
-        query = (
-            select(Project)
-            .join(Membership, Membership.project_id == Project.id)
-            .where(*member)
-            .order_by(Project.id)
+        total = select(func.count().label("total")).select_from(visible).subquery()
+        window = (
+            select(visible.c.project_id)
+            .order_by(visible.c.project_id)
             .offset((page - 1) * per_page)
             .limit(per_page)
+            .subquery()
         )
-        return (await self._session.scalars(query)).all(), total or 0
+        query = (
+            select(
+                total.c.total,
+                projects.id,
+                projects.slug,
+                projects.name,
+                projects.description,
+                projects.created_at,
+                projects.avatar_id,
+            )
+            .select_from(total)
+            .outerjoin(window, true())
+            .outerjoin(Project.__table__, projects.id == window.c.project_id)
+            .order_by(projects.id)
+        )
+        rows = (await self._session.execute(query)).all()
+        return tuple(ProjectDTO(*row[1:]) for row in rows if row.id is not None), rows[0].total
 
     async def bump_acl_version(self, project_id: UUID) -> int:
         """Отмечает изменение доступа; строка проекта остаётся заблокированной до commit.

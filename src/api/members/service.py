@@ -52,8 +52,7 @@ class MemberService:
         self, current_user: CurrentUser, project_id: UUID
     ) -> tuple[MemberDTO, ...]:
         await self._access.require(project_id, current_user, Permission.PROJECT_READ)
-        members = await self.uow.memberships.list_for_project(project_id)
-        return tuple(MemberDTO.from_orm(member) for member in members)
+        return await self.uow.memberships.list_for_project(project_id)
 
     async def list_roles(self, current_user: CurrentUser, project_id: UUID) -> tuple[RoleDTO, ...]:
         await self._access.require(project_id, current_user, Permission.PROJECT_READ)

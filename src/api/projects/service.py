@@ -11,7 +11,7 @@ from src.core.db.enums import BuiltinRole, Permission
 from src.core.db.exc import IntegrityViolationError
 from src.core.db.models.membership import Membership
 from src.core.db.models.project import Project
-from src.core.db.pagination import Page
+from src.core.db.pagination import Page, calc_pages
 from src.core.db.uow import UnitOfWork
 from src.core.project_events import ProjectEvents
 from src.core.s3.dto import StoredObject
@@ -30,8 +30,8 @@ class ProjectService:
     async def list_projects(
         self, current_user: CurrentUser, page: int, per_page: int
     ) -> Page[ProjectDTO]:
-        rows, total = await self.uow.projects.list_for_member(current_user.user_id, page, per_page)
-        return Page.from_rows(rows, page, per_page, total, ProjectDTO.from_orm)
+        items, total = await self.uow.projects.list_for_member(current_user.user_id, page, per_page)
+        return Page(items, page, per_page, total, calc_pages(total, per_page))
 
     async def create_project(self, current_user: CurrentUser, data: ProjectInput) -> ProjectDTO:
         owner = await self.uow.roles.get_by_key(BuiltinRole.OWNER)

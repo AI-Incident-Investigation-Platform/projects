@@ -1,9 +1,12 @@
 from collections.abc import Sequence
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.orm import joinedload
 
+from src.core.db.dto.member import MemberDTO
+from src.core.db.dto.role import RoleDTO
 from src.core.db.models.membership import Membership
 from src.core.db.models.role import Role
 from src.core.db.repositories.base import BaseRepository
@@ -38,14 +41,32 @@ class MembershipRepository(BaseRepository[Membership]):
         )
         return await self._session.scalar(query)
 
-    async def list_for_project(self, project_id: UUID) -> Sequence[Membership]:
+    async def list_for_project(self, project_id: UUID) -> tuple[MemberDTO, ...]:
+        # Один набор прав на роль. Одинаковый порядок связывает даты с участниками.
+        members = Membership.__table__.c
+        roles = Role.__table__.c
         query = (
-            select(Membership)
-            .options(joinedload(Membership.role))
-            .where(Membership.project_id == project_id)
-            .order_by(Membership.created_at, Membership.user_id)
+            select(
+                roles.id,
+                roles.key,
+                roles.name,
+                roles.permissions,
+                func.array_agg(aggregate_order_by(members.user_id, members.user_id)),
+                func.array_agg(aggregate_order_by(members.created_at, members.user_id)),
+            )
+            .join(Membership.__table__, members.role_id == roles.id)
+            .where(members.project_id == project_id)
+            .group_by(roles.id)
         )
-        return (await self._session.scalars(query)).all()
+        result: list[MemberDTO] = []
+        for role_id, key, name, permissions, users, dates in await self._session.execute(query):
+            role = RoleDTO(role_id, key, name, tuple(permissions))
+            result.extend(
+                MemberDTO(project_id, user_id, role, joined_at)
+                for user_id, joined_at in zip(users, dates, strict=True)
+            )
+        result.sort(key=lambda member: (member.joined_at, member.user_id))
+        return tuple(result)
 
     async def lock_holders(self, project_id: UUID, permission: str) -> Sequence[UUID]:
         """Участники с правом под блокировкой: параллельное снятие не оставит проект без них."""
