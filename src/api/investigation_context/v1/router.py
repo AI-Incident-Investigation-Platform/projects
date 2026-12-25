@@ -7,12 +7,26 @@ from pydantic import AwareDatetime
 
 from src.api.investigation_context.service import InvestigationContextService
 from src.api.investigation_context.v1.schemas import (
+    AlertServicesRequest,
     ContextDeploymentResponse,
     ContextServiceResponse,
     InvestigationContextResponse,
 )
 
 router = APIRouter(tags=["internal"], route_class=DishkaRoute)
+
+
+@router.post("/projects/{project_id}/alert-services")
+async def resolve_alert_services(
+    project_id: UUID,
+    body: AlertServicesRequest,
+    service: FromDishka[InvestigationContextService],
+    authorization: Annotated[str | None, Header()] = None,
+) -> list[ContextServiceResponse] | None:
+    rows = await service.alert_services(
+        authorization, project_id, body.environment_id, body.service_ids, body.external_name
+    )
+    return None if rows is None else [ContextServiceResponse.model_validate(row) for row in rows]
 
 
 @router.get("/projects/{project_id}/investigation-context")

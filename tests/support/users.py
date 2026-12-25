@@ -15,6 +15,7 @@ class UsersDirectory:
         self.profiles: dict[str, dict[str, Any]] = {}
         self.available = True
         self.tokens: list[str] = []
+        self.references: list[dict[str, Any]] = []
 
     def add(self, user_id: UUID, username: str, display_name: str | None = None) -> None:
         self.profiles[str(user_id)] = {
@@ -27,6 +28,7 @@ class UsersDirectory:
     def reset(self) -> None:
         self.profiles.clear()
         self.tokens.clear()
+        self.references.clear()
         self.available = True
 
 
@@ -34,6 +36,23 @@ DIRECTORY = UsersDirectory()
 
 
 class _UsersHandler(BaseHTTPRequestHandler):
+    def do_POST(self) -> None:
+        if not self.path.endswith("/catalog/check-references"):
+            self.send_response(404)
+            self.end_headers()
+            return
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        referenced = any(
+            body["id"] in item.get("service_ids", []) or body["id"] == item.get("environment_id")
+            for item in DIRECTORY.references
+        )
+        response = json.dumps({"referenced": referenced}).encode()
+        self.send_response(200 if DIRECTORY.available else 503)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(response)))
+        self.end_headers()
+        self.wfile.write(response)
+
     def do_GET(self) -> None:
         url = urlparse(self.path)
         if not DIRECTORY.available or url.path != "/api/v1/users/lookup":

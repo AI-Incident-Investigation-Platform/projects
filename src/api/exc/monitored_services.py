@@ -19,3 +19,13 @@ class ServiceEnvironmentInvalidError(RuleViolationError):
 class DependencyInvalidError(RuleViolationError):
     code = "service.dependency_invalid"
     message = "Связь должна соединять два разных сервиса одного проекта"
+
+
+class ServiceHasDeploymentsError(ConflictError):
+    code = "service.has_deployments"
+    message = "Нельзя удалить или перенести сервис с историей выкаток"
+
+
+class ServiceHasLinksError(ConflictError):
+    code = "service.has_links"
+    message = "Сначала отвяжите сервис от репозиториев и документов"

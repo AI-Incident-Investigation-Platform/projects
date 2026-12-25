@@ -43,7 +43,6 @@ class ProjectService:
         self.uow.memberships.add(
             Membership(project_id=project.id, user_id=current_user.user_id, role_id=owner.id)
         )
-        await self.uow.outbox.add(ProjectEvents.project_changed(project, current_user.user_id))
         await self.uow.outbox.add(
             ProjectEvents.membership_changed(
                 "member.added",
@@ -79,9 +78,7 @@ class ProjectService:
         if (name, slug, description) == (project.name, project.slug, project.description):
             return ProjectDTO.from_orm(project)
         project.name, project.slug, project.description = name, slug, description
-        project.event_version += 1
         await self._flush_unique_slug(project.slug)
-        await self.uow.outbox.add(ProjectEvents.project_changed(project, current_user.user_id))
         await self.uow.commit()
         return ProjectDTO.from_orm(project)
 

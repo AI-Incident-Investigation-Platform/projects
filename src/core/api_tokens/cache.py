@@ -79,6 +79,23 @@ class ApiTokenCache:
             raise DependencyUnavailableError("postgres") from exc
         finally:
             await self.uow.rollback()
+        await self._write(token_hash, snapshot)
+        return snapshot if token is not None else None
+
+    async def invalidate_deleted(self, token_hash: str) -> None:
+        # Версия 0 проиграла бы активной записи и запоздалому чтению до DELETE.
+        now = time.time_ns() // 1_000_000
+        await self._write(
+            token_hash,
+            {
+                "state": "unknown",
+                "ver": REVOKED_VERSION,
+                "observed_at_ms": now,
+                "fresh_until_ms": now + UNKNOWN_FRESHNESS_MS,
+            },
+        )
+
+    async def _write(self, token_hash: str, snapshot: dict[str, Any]) -> None:
         try:
             await self._store(
                 keys=[f"{TOKEN_PREFIX}{token_hash}"],
@@ -89,7 +106,6 @@ class ApiTokenCache:
             log.warning(
                 "API-токен не записан в Dragonfly", extra={"event": "api_token.store_failed"}
             )
-        return snapshot if token is not None else None
 
     async def refresh(self, token_hash: str) -> None:
         """После commit выпуска или отзыва: ошибка не роняет запрос, запись устареет сама."""

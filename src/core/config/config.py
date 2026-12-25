@@ -91,6 +91,12 @@ class Users(BaseModel):
     http_keepalive_seconds: float = Field(default=30, gt=0)
 
 
+class References(BaseModel):
+    integrations_url: str = "http://integrations.apps:8007"
+    content_url: str = "http://content.apps:8008"
+    timeout_seconds: float = Field(default=2, gt=0)
+
+
 class Rabbitmq(BaseModel):
     url: str = ""
     connect_timeout_seconds: float = Field(default=2, gt=0)
@@ -150,6 +156,7 @@ class Config(BaseSettings):
     s3: S3 = S3()
     avatars: Avatars = Avatars()
     users: Users = Users()
+    references: References = References()
     rabbitmq: Rabbitmq = Rabbitmq()
     email: Email = Email()
     invitations: Invitations = Invitations()

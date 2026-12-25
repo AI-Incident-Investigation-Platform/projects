@@ -67,8 +67,14 @@ class ProjectCleanup:
             await self.uow.projects.remove(project)
         await self.uow.commit()
 
-    async def maintain(self) -> None:
+    async def maintain(self) -> float | None:
         now = datetime.now(UTC)
+        retry, finished = await self.uow.deletions.deadlines()
+        expires = finished + timedelta(days=7) if finished is not None else None
+        due = min((t for t in (retry, expires) if t is not None), default=None)
+        if due is None or due > now:
+            await self.uow.commit()
+            return None if due is None else (due - now).total_seconds()
         deletion = await self.uow.deletions.claim_retry(now)
         if deletion is not None:
             participants = [
@@ -91,8 +97,10 @@ class ProjectCleanup:
             attempts = max(state["attempts"] for state in deletion.participants.values())
             deletion.next_attempt_at = now + timedelta(minutes=min(60, 2 ** min(attempts, 6)))
             await self._publish(deletion, participants)
-        await self.uow.deletions.forget_completed_before(now - timedelta(days=7))
+        if expires is not None and expires <= now:
+            await self.uow.deletions.forget_completed_before(now - timedelta(days=7))
         await self.uow.commit()
+        return 0
 
     async def _publish(self, deletion: ProjectDeletion, participants: list[str]) -> None:
         await self.uow.outbox.add(

@@ -5,6 +5,12 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict
 from src.core.db.enums import DeploymentStatus
 
 
+class AlertServicesRequest(BaseModel):
+    environment_id: UUID
+    service_ids: tuple[UUID, ...]
+    external_name: str | None = None
+
+
 class ContextServiceResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

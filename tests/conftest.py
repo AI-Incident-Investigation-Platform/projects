@@ -146,6 +146,8 @@ def pytest_sessionstart(session: pytest.Session) -> None:
     servers = ExitStack()
     os.environ["AUTH__JWKS_URL"] = servers.enter_context(jwks_server())
     os.environ["USERS__URL"] = servers.enter_context(users_server())
+    os.environ["REFERENCES__INTEGRATIONS_URL"] = os.environ["USERS__URL"]
+    os.environ["REFERENCES__CONTENT_URL"] = os.environ["USERS__URL"]
     session.config.stash[_JWKS_KEY] = servers
 
 

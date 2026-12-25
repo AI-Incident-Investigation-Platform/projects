@@ -45,7 +45,7 @@ async def test_ingested_deployment_is_deduplicated_and_available_in_ai_context(
     environment_id = environment.json()["id"]
     registered = await client.post(
         f"/api/v1/projects/{project_id}/services",
-        json={"name": "checkout", "environment_id": environment_id},
+        json={"name": "checkout", "environment_id": environment_id, "external_names": ["shop"]},
         headers=owner.headers,
     )
     assert registered.status_code == 201, registered.text
@@ -86,6 +86,15 @@ async def test_ingested_deployment_is_deduplicated_and_available_in_ai_context(
     assert denied.status_code == 403
     token = issue_service_token("incidents", "projects", ["projects.config.read"])
     headers = {"Authorization": f"Bearer {token}"}
+    lookup = f"/internal/v1/projects/{project_id}/alert-services"
+    query = {"environment_id": environment_id, "service_ids": [], "external_name": "shop"}
+    assert (await client.post(lookup, json=query)).status_code == 401
+    result = await client.post(lookup, json=query, headers=headers)
+    assert [row["id"] for row in result.json()] == [service_id]
+    query["external_name"] = "missing"
+    assert (await client.post(lookup, json=query, headers=headers)).json() == []
+    query["environment_id"] = str(uuid7())
+    assert (await client.post(lookup, json=query, headers=headers)).json() is None
 
     connection = await aio_pika.connect(cfg.rabbitmq.url)
     async with connection:
@@ -108,6 +117,15 @@ async def test_ingested_deployment_is_deduplicated_and_available_in_ai_context(
         assert [item["version"] for item in result["deployments"]] == ["v1.2.3"]
         assert result["deployments"][0]["commit_sha"] == "9f2c1ab"
         assert "source_url" not in result["deployments"][0]
+        stage = await create_environment(client, owner.headers, str(project_id), "stage")
+        url = f"/api/v1/services/{service_id}"
+        moved = await client.patch(url, headers=owner.headers, json={"environment_id": stage["id"]})
+        deleted = await client.delete(url, headers=owner.headers)
+        for conflict in (moved, deleted):
+            assert conflict.status_code == 409
+            assert conflict.json()["error"]["code"] == "service.has_deployments"
+        preserved = await client.get(path, params=params, headers=headers)
+        assert preserved.json()["deployments"] == result["deployments"]
         later = {
             **params,
             "from": (deployed_at + timedelta(seconds=1)).isoformat(),

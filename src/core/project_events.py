@@ -5,27 +5,12 @@ from aiip_kit.messaging.message import Actor, MessageV1
 
 from src.core.access.acl import ACTIVE_LIFECYCLE_VERSION
 from src.core.db.models.invitation import Invitation
-from src.core.db.models.project import Project
 
 
 class ProjectEvents:
     @staticmethod
-    def project_changed(project: Project, actor_id: UUID) -> MessageV1:
-        return MessageV1.event(
-            "project.changed",
-            "projects",
-            {"project_id": str(project.id), "name": project.name, "slug": project.slug},
-            project_id=project.id,
-            lifecycle_version=ACTIVE_LIFECYCLE_VERSION,
-            aggregate_type="project",
-            aggregate_id=project.id,
-            aggregate_version=project.event_version,
-            actor=Actor(kind="user", id=str(actor_id)),
-        )
-
-    @staticmethod
     def membership_changed(
-        event_type: Literal["member.added", "member.removed", "member.role_changed"],
+        event_type: Literal["member.added", "member.removed"],
         project_id: UUID,
         user_id: UUID,
         acl_version: int,

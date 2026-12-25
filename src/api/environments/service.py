@@ -2,12 +2,16 @@ from uuid import UUID
 
 from src.api.environments.dto import EnvironmentChanges, EnvironmentInput
 from src.api.exc.environments import (
+    EnvironmentHasIntegrationsError,
+    EnvironmentHasRulesError,
     EnvironmentHasServicesError,
     EnvironmentNotFoundError,
     EnvironmentSlugTakenError,
 )
 from src.core.access.exc import ProjectNotFoundError
 from src.core.access.service import ProjectAccess
+from src.core.api_tokens.cache import ApiTokenCache
+from src.core.catalog_references import CatalogReferences, ReferencesUnavailableError
 from src.core.db.dto.environment import EnvironmentDTO
 from src.core.db.enums import Permission
 from src.core.db.exc import IntegrityViolationError
@@ -18,9 +22,17 @@ from src.core.security.dto import CurrentUser
 
 
 class EnvironmentService:
-    def __init__(self, uow: UnitOfWork, access: ProjectAccess) -> None:
+    def __init__(
+        self,
+        uow: UnitOfWork,
+        access: ProjectAccess,
+        cache: ApiTokenCache,
+        references: CatalogReferences,
+    ) -> None:
+        self._references = references
         self.uow = uow
         self._access = access
+        self._cache = cache
 
     async def list_environments(
         self, current_user: CurrentUser, project_id: UUID, page: int, per_page: int
@@ -47,7 +59,8 @@ class EnvironmentService:
     async def update_environment(
         self, current_user: CurrentUser, environment_id: UUID, changes: EnvironmentChanges
     ) -> EnvironmentDTO:
-        environment = await self.uow.environments.get_by_id(environment_id)
+        async with self.uow.read_before_access():
+            environment = await self.uow.environments.get_by_id(environment_id)
         if environment is None:
             raise EnvironmentNotFoundError({"environment_id": str(environment_id)})
         try:
@@ -68,7 +81,8 @@ class EnvironmentService:
         return EnvironmentDTO.from_orm(environment)
 
     async def delete_environment(self, current_user: CurrentUser, environment_id: UUID) -> None:
-        environment = await self.uow.environments.get_by_id(environment_id)
+        async with self.uow.read_before_access():
+            environment = await self.uow.environments.get_by_id(environment_id)
         if environment is None:
             raise EnvironmentNotFoundError({"environment_id": str(environment_id)})
         try:
@@ -77,10 +91,33 @@ class EnvironmentService:
             )
         except ProjectNotFoundError as exc:
             raise EnvironmentNotFoundError({"environment_id": str(environment_id)}) from exc
+        project_id = environment.project_id
+        async with self.uow.read_before_access():
+            snapshot = await self.uow.catalog_guards.snapshot(
+                project_id, "environment", [environment_id]
+            )
+        if await self._references.has_connector(current_user, project_id, environment_id):
+            raise EnvironmentHasIntegrationsError({"environment_id": str(environment_id)})
+        if await self.uow.projects.get_for_update(project_id) is None:
+            raise EnvironmentNotFoundError({"environment_id": str(environment_id)})
+        if not await self.uow.catalog_guards.unchanged(project_id, "environment", snapshot):
+            raise ReferencesUnavailableError()
+        environment = await self.uow.environments.get_for_update(environment_id)
+        if environment is None:
+            raise EnvironmentNotFoundError({"environment_id": str(environment_id)})
         if await self.uow.services.has_services(environment_id):
             raise EnvironmentHasServicesError({"environment_id": str(environment_id)})
+        config = await self.uow.config.latest(project_id)
+        if config is not None and any(
+            rule.get("environment_id") == str(environment_id)
+            for rule in config.payload.get("rules", [])
+        ):
+            raise EnvironmentHasRulesError({"environment_id": str(environment_id)})
+        hashes = await self.uow.api_tokens.hashes_for_environment(environment_id)
         await self.uow.environments.delete(environment)
         await self.uow.commit()
+        for token_hash in hashes:
+            await self._cache.invalidate_deleted(token_hash)
 
     async def _flush_unique_slug(self, slug: str) -> None:
         try:

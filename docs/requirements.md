@@ -22,7 +22,9 @@
 | Окружение сервиса — из того же проекта | есть | составной внешний ключ и `422` |
 | `GET /services/{id}/health` | частично | отдаёт последнее наблюдение из `service_health`; без свежих данных — `unknown`. Пишется консьюмером `service.health_changed`; эмиттер в `integrations` ещё не реализован |
 | `GET /projects/{id}/topology` | есть | настроенные и наблюдаемые рёбра, здоровье сервисов; `topology.observed` принимается консьюмером |
-| Связи сервисов | есть | `GET/PUT/DELETE /services/{id}/dependencies[/{to_id}]`, `catalog.changed` |
+| [Счётчики здоровья для Overview](../../docs/12_INTERSERVICE_CONTRACTS.md#2-универсальные-wire-правила) | есть | `health-counts` считает все сервисы проекта или одного окружения с проверкой `project.read` |
+| Связи сервисов | есть | `GET/PUT/DELETE /services/{id}/dependencies[/{to_id}]`, без отдельного события |
+| Удаление сервисов и окружений | есть | Сервис без выкаток и ссылок документов и репозиториев исключается из нового снимка. Окружение без сервисов, правил и интеграций удаляется вместе с токенами. Ссылки дают 409, устаревший снимок или сбой проверки — 503. [Взаимная проверка](design.md) |
 | Каталог для `integrations` и MCP | есть | `GET /internal/v1/projects/{id}/catalog` со scope `projects.catalog.read` |
 | Правила алертов, бюджеты, снимки конфигурации | есть | `alert_rules`, `budgets`, `config_snapshots`, `config.changed`, internal `GET /projects/{id}/config?version=` |
 | Реестр выкаток | есть | принимает `deployment.received`, сохраняет выкатки; читаются через `GET /projects/{id}/deployments`, `GET /services/{id}/deployments`, `GET /deployments/{id}` и отдаются во внутренний контур `incidents` и MCP (с `commit_sha`). Квитанция приёма хранится (`deployment_receipts`, `stored`/`duplicate`/`rejected`) и отдаётся `ingest` внутренним read-эндпоинтом для публичного `GET /api/v1/ingest/receipts/{receipt_id}` |

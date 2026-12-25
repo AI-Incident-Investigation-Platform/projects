@@ -41,6 +41,7 @@ class ApiTokenService:
         await self._access.require(project_id, current_user, Permission.API_TOKEN_MANAGE)
         if data.expires_at is not None and data.expires_at <= datetime.now(UTC):
             raise ApiTokenExpiryInvalidError({"project_id": str(project_id)})
+        await self.uow.projects.get_for_update(project_id)
         environment = await self.uow.environments.get_by_id(data.environment_id)
         if environment is None or environment.project_id != project_id:
             raise ApiTokenEnvironmentInvalidError(

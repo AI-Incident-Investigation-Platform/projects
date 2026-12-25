@@ -4,20 +4,21 @@ from uuid import UUID, uuid7
 import pytest
 from aiip_kit.messaging.message import MessageV1
 from httpx import AsyncClient
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.core.db.models import ObservedEdge, outbox
+from src.core.db.db import engine
+from src.core.db.models import MonitoredService, ObservedEdge, ServiceHealth, outbox
 from src.main import container
 from src.worker.integrations.consumer import IntegrationsConsumer
 from tests.integration.conftest import SignIn
 from tests.integration.projects.test_projects import create_project
 from tests.integration.projects.test_services import create_environment, create_service
-from tests.support.tokens import issue_service_token
+from tests.support.tokens import issue_access_token, issue_service_token
 
 
 @pytest.mark.case(id="CATALOG-001")
-async def test_dependencies_are_configured_and_published(
+async def test_dependencies_are_saved_without_catalog_events(
     client: AsyncClient, sign_in: SignIn, db: AsyncSession
 ) -> None:
     owner = await sign_in()
@@ -52,7 +53,7 @@ async def test_dependencies_are_configured_and_published(
     assert self_link.json()["error"]["code"] == "service.dependency_invalid"
     assert deleted.status_code == 204
     assert empty.json()["items"] == []
-    assert {event["data"]["project_id"] for event in catalog_events} == {project["id"]}
+    assert catalog_events.all() == []
 
 
 @pytest.mark.case(id="CATALOG-002")
@@ -129,6 +130,81 @@ async def test_topology_uses_observed_edges_and_reports_unknown_health(
     ]
     assert health.status_code == 200
     assert health.json()["status"] == "unknown"
+
+
+@pytest.mark.case(id="CATALOG-006")
+async def test_health_counts_include_services_beyond_topology_limit(
+    client: AsyncClient, sign_in: SignIn, db: AsyncSession
+) -> None:
+    owner, stranger = await sign_in(), await sign_in()
+    project = await create_project(client, owner.headers, "shop")
+    prod = await create_environment(client, owner.headers, project["id"], "prod")
+    stage = await create_environment(client, owner.headers, project["id"], "stage")
+    url = f"/internal/v1/projects/{project['id']}/health-counts"
+    token = issue_access_token(owner.user_id, owner.session_id)
+    headers = {"Authorization": f"Bearer {token}"}
+    assert (await client.get(url)).status_code == 401
+    assert (await client.get(url, headers=stranger.headers)).status_code == 404
+    assert (await client.get(url, headers=headers)).json() == {
+        "healthy_services": 0,
+        "total_services": 0,
+    }
+
+    ids = [uuid7() for _ in range(1002)]
+    db.add_all(
+        MonitoredService(
+            id=service_id,
+            project_id=project["id"],
+            environment_id=prod["id"] if index < 1001 else stage["id"],
+            name=f"api-{index}",
+        )
+        for index, service_id in enumerate(ids)
+    )
+    await db.flush()
+    now = datetime.now(UTC)
+    for index, status, minutes in [
+        (0, "healthy", 5),
+        (1, "healthy", -1),
+        (2, "degraded", 5),
+        (1000, "healthy", 5),
+        (1001, "healthy", 5),
+    ]:
+        db.add(
+            ServiceHealth(
+                service_id=ids[index], status=status, expires_at=now + timedelta(minutes=minutes)
+            )
+        )
+    await db.commit()
+    counts = await client.get(url, headers=headers)
+    assert counts.headers["cache-control"] == "no-store"
+    assert counts.json() == {"healthy_services": 3, "total_services": 1002}
+    params = {"environment_id": prod["id"]}
+    filtered = await client.get(url, headers=headers, params=params)
+    assert filtered.json() == {"healthy_services": 2, "total_services": 1001}
+
+    health_queries = 0
+
+    def count_health_queries(_conn: object, _cursor: object, statement: str, *args: object) -> None:
+        nonlocal health_queries
+        if "service_health" in statement:
+            health_queries += 1
+
+    event.listen(engine.sync_engine, "before_cursor_execute", count_health_queries)
+    try:
+        topology = await client.get(
+            f"/api/v1/projects/{project['id']}/topology", headers=headers, params=params
+        )
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", count_health_queries)
+    assert health_queries == 1
+    services = topology.json()["services"]
+    assert [item["service_id"] for item in services] == [str(uid) for uid in ids[:1000]]
+    assert [item["status"] for item in services[:4]] == [
+        "healthy",
+        "unknown",
+        "degraded",
+        "unknown",
+    ]
 
 
 @pytest.mark.case(id="CATALOG-004")

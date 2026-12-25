@@ -2,13 +2,15 @@ from typing import Annotated
 from uuid import UUID
 
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, Query, Response, status
 
 from src.api.monitored_services.dto import ServiceChanges, ServiceInput
 from src.api.monitored_services.service import MonitoredServiceService
 from src.api.monitored_services.v1.schemas import (
+    CatalogValidationRequest,
     DependenciesResponse,
     DependencyWriteRequest,
+    HealthCountsResponse,
     ServiceHealthResponse,
     ServiceResponse,
     ServicesPageResponse,
@@ -20,6 +22,30 @@ from src.core.config import cfg
 from src.core.security.dto import CurrentUser
 
 router = APIRouter(tags=["services"], route_class=DishkaRoute)
+internal_router = APIRouter(tags=["internal"], route_class=DishkaRoute)
+
+
+@internal_router.post("/projects/{project_id}/catalog/validate", status_code=204)
+async def validate_catalog(
+    project_id: UUID,
+    body: CatalogValidationRequest,
+    service: FromDishka[MonitoredServiceService],
+    current_user: FromDishka[CurrentUser],
+) -> None:
+    await service.validate_catalog(current_user, project_id, body.kind, body.ids)
+
+
+@internal_router.get("/projects/{project_id}/health-counts")
+async def get_health_counts(
+    project_id: UUID,
+    response: Response,
+    service: FromDishka[MonitoredServiceService],
+    current_user: FromDishka[CurrentUser],
+    environment_id: UUID | None = None,
+) -> HealthCountsResponse:
+    healthy, total = await service.health_counts(current_user, project_id, environment_id)
+    response.headers["Cache-Control"] = "no-store"
+    return HealthCountsResponse(healthy_services=healthy, total_services=total)
 
 
 @router.get("/projects/{project_id}/services")

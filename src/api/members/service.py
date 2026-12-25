@@ -78,17 +78,7 @@ class MemberService:
             return MemberDTO.from_orm(member)
         member.role_id = role.id
         member.role = role
-        version = await self._access.record_change(project_id)
-        await self.uow.outbox.add(
-            ProjectEvents.membership_changed(
-                "member.role_changed",
-                project_id,
-                user_id,
-                version,
-                current_user.user_id,
-                role_key=role.key,
-            )
-        )
+        await self._access.record_change(project_id)
         await self.uow.commit()
         await self._access.publish(project_id, user_id)
         log.info(
@@ -169,21 +159,7 @@ class MemberService:
         admin_role = next(r for r in roles if r.key == BuiltinRole.ADMIN)
         new_member.role_id = owner_role.id
         old_member.role_id = admin_role.id
-        version = await self._access.record_change(project_id)
-        await self.uow.outbox.add(
-            ProjectEvents.membership_changed(
-                "member.role_changed", project_id, new_owner_user_id, version, current_user.user_id
-            )
-        )
-        await self.uow.outbox.add(
-            ProjectEvents.membership_changed(
-                "member.role_changed",
-                project_id,
-                current_user.user_id,
-                version,
-                current_user.user_id,
-            )
-        )
+        await self._access.record_change(project_id)
         await self.uow.commit()
         await self._access.publish(project_id, new_owner_user_id)
         await self._access.publish(project_id, current_user.user_id)

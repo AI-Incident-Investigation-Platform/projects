@@ -14,7 +14,7 @@ from src.core.security.signing_keys import SigningKeys
 
 
 class AccessProvider(Provider):
-    acl_store = provide(AclStore, scope=Scope.REQUEST)
+    acl_store = provide(AclStore, scope=Scope.APP)
     api_token_cache = provide(ApiTokenCache, scope=Scope.REQUEST)
 
     @provide(scope=Scope.REQUEST)
@@ -25,9 +25,9 @@ class AccessProvider(Provider):
         async with session_factory() as session:
             yield CacheUnitOfWork(UnitOfWork(session))
 
-    @provide(scope=Scope.REQUEST)
+    @provide(scope=Scope.APP)
     def get_access_checker(self, redis: Redis, acl: AclStore) -> AccessChecker:
-        # промах кэша projects читает из своей БД, а не зовёт себя по HTTP
+        # Общий checker объединяет одновременные промахи. Сессия БД только на чтение снимка.
         return DragonflyAccessChecker(redis, acl, session_prefix=cfg.auth.session_key_prefix)
 
     @provide(scope=Scope.APP)

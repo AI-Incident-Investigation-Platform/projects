@@ -1,8 +1,10 @@
 from typing import NewType
 
+from aiip_kit.catalog_guards import CatalogGuards
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, AsyncSessionTransaction
 
+from src.core.db.models import catalog_guards
 from src.core.db.repositories.api_token import ApiTokenRepository
 from src.core.db.repositories.catalog import (
     ServiceDependencyRepository,
@@ -43,6 +45,7 @@ class UnitOfWork:
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
+        self.catalog_guards = CatalogGuards(session, catalog_guards)
         self.projects = ProjectRepository(self._session)
         self.config = ProjectConfigRepository(self._session)
         self.deletions = ProjectDeletionRepository(self._session)
@@ -59,6 +62,14 @@ class UnitOfWork:
         self.health = ServiceHealthRepository(self._session)
         self.inbox = InboxRepository(self._session)
         self.outbox = OutboxRepository(self._session)
+
+    def read_before_access(self) -> AsyncSessionTransaction:
+        """Короткое чтение до проверки прав. Не завершает чужую транзакцию.
+
+        begin() отклоняет вложенный вызов. При выходе соединение вернётся в пул,
+        а загруженные объекты останутся в сессии благодаря expire_on_commit=False.
+        """
+        return self._session.begin()
 
     async def ping(self) -> None:
         await self._session.execute(text("SELECT 1"))

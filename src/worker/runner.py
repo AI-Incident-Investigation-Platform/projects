@@ -3,6 +3,7 @@ import contextlib
 import logging
 
 import aio_pika
+from aiip_kit.outbox.schedule import run_scheduled
 from aio_pika.abc import AbstractRobustConnection
 from aio_pika.exceptions import AMQPError
 from dishka import AsyncContainer
@@ -30,7 +31,7 @@ async def run_consumers(container: AsyncContainer, stop: asyncio.Event) -> None:
             connection = await aio_pika.connect_robust(
                 cfg.rabbitmq.url, timeout=cfg.rabbitmq.connect_timeout_seconds
             )
-            channel = await connection.channel(publisher_confirms=True)
+            channel = await connection.channel(publisher_confirms=True, on_return_raises=True)
             await TokenUsageConsumer(container).start(channel)
             await DeploymentConsumer(container).start(channel)
             await IntegrationsConsumer(container).start(channel)
@@ -50,12 +51,11 @@ async def run_consumers(container: AsyncContainer, stop: asyncio.Event) -> None:
         await connection.close()
 
 
-async def run_cleanup_maintenance(container: AsyncContainer, stop: asyncio.Event) -> None:
-    while not stop.is_set():
-        try:
-            async with container() as scope:
-                await (await scope.get(ProjectCleanup)).maintain()
-        except Exception:
-            log.exception("Не удалось продолжить очистку проектов")
-        with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(stop.wait(), 5)
+async def run_cleanup_maintenance(
+    container: AsyncContainer, stop: asyncio.Event, wake: asyncio.Event
+) -> None:
+    async def process() -> float | None:
+        async with container() as scope:
+            return await (await scope.get(ProjectCleanup)).maintain()
+
+    await run_scheduled(stop, wake, process)
