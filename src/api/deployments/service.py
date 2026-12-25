@@ -37,7 +37,8 @@ class DeploymentReadService:
         page: int,
         per_page: int,
     ) -> Page[DeploymentDTO]:
-        service = await self.uow.services.get_by_id(service_id)
+        async with self.uow.read_before_access():
+            service = await self.uow.services.get_by_id(service_id)
         if service is None:
             raise ServiceNotFoundError({"service_id": str(service_id)})
         await self._access.require(service.project_id, current_user, Permission.PROJECT_READ)
@@ -47,7 +48,8 @@ class DeploymentReadService:
         return Page.from_rows(rows, page, per_page, total, DeploymentDTO.from_orm)
 
     async def get(self, current_user: CurrentUser, deployment_id: UUID) -> DeploymentDTO:
-        deployment = await self.uow.deployments.get_by_id(deployment_id)
+        async with self.uow.read_before_access():
+            deployment = await self.uow.deployments.get_by_id(deployment_id)
         if deployment is None:
             raise DeploymentNotFoundError({"deployment_id": str(deployment_id)})
         await self._access.require(deployment.project_id, current_user, Permission.PROJECT_READ)

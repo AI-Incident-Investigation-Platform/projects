@@ -17,6 +17,10 @@ from src.core.db.repositories.base import BaseRepository
 class DeploymentRepository(BaseRepository[Deployment]):
     model = Deployment
 
+    async def has_for_service(self, service_id: UUID) -> bool:
+        query = select(Deployment.id).where(Deployment.service_id == service_id).limit(1)
+        return await self._session.scalar(query) is not None
+
     async def record(self, deployment: DeploymentData) -> Literal["stored", "duplicate"] | None:
         """Сохраняет факт: `stored` новый, `duplicate` повтор, `None` ключ занят другими данными."""
         source_key = sha256(

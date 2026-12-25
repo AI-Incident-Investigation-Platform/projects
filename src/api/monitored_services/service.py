@@ -2,9 +2,12 @@ from datetime import UTC, datetime
 from typing import Protocol
 from uuid import UUID
 
+from src.api.exc.environments import EnvironmentNotFoundError
 from src.api.exc.monitored_services import (
     DependencyInvalidError,
     ServiceEnvironmentInvalidError,
+    ServiceHasDeploymentsError,
+    ServiceHasLinksError,
     ServiceNameTakenError,
     ServiceNotFoundError,
 )
@@ -18,6 +21,7 @@ from src.api.monitored_services.dto import (
 )
 from src.core.access.exc import ProjectNotFoundError
 from src.core.access.service import ProjectAccess
+from src.core.catalog_references import CatalogReferences, ReferencesUnavailableError
 from src.core.db.dto.monitored_service import MonitoredServiceDTO
 from src.core.db.enums import Permission
 from src.core.db.exc import IntegrityViolationError
@@ -32,14 +36,31 @@ class CatalogConfig(Protocol):
 
     async def commit_catalog(self, user: CurrentUser, project_id: UUID) -> None: ...
 
-    async def catalog_changed(self, user: CurrentUser, project_id: UUID) -> None: ...
-
 
 class MonitoredServiceService:
-    def __init__(self, uow: UnitOfWork, access: ProjectAccess, config: CatalogConfig) -> None:
+    def __init__(
+        self,
+        uow: UnitOfWork,
+        access: ProjectAccess,
+        config: CatalogConfig,
+        references: CatalogReferences,
+    ) -> None:
+        self._references = references
         self.uow = uow
         self._access = access
         self._config = config
+
+    async def validate_catalog(
+        self, current_user: CurrentUser, project_id: UUID, kind: str, ids: list[UUID]
+    ) -> None:
+        await self._access.require(project_id, current_user, Permission.PROJECT_READ)
+        await self.uow.catalog_guards.advance_many(project_id, kind, ids)
+        repository = self.uow.services if kind == "service" else self.uow.environments
+        if not await repository.contains_all(project_id, ids):
+            if kind == "environment":
+                raise EnvironmentNotFoundError({"project_id": str(project_id)})
+            raise ServiceNotFoundError({"project_id": str(project_id)})
+        await self.uow.commit()
 
     async def list_services(
         self,
@@ -80,16 +101,40 @@ class MonitoredServiceService:
 
     async def delete_service(self, current_user: CurrentUser, service_id: UUID) -> None:
         service = await self._load(current_user, service_id, Permission.PROJECT_MANAGE)
+        async with self.uow.read_before_access():
+            snapshot = await self.uow.catalog_guards.snapshot(
+                service.project_id, "service", [service_id]
+            )
+        if await self._references.has_links(current_user, service.project_id, service_id):
+            raise ServiceHasLinksError({"service_id": str(service_id)})
+        await self._config.lock_catalog(current_user, service.project_id)
+        if not await self.uow.catalog_guards.unchanged(service.project_id, "service", snapshot):
+            raise ReferencesUnavailableError()
+        service = await self._lock_service(service_id)
+        await self._require_no_deployments(service_id)
         await self.uow.services.delete(service)
-        await self.uow.commit()
+        await self.uow.flush()
+        await self._config.commit_catalog(current_user, service.project_id)
+
+    async def _lock_service(self, service_id: UUID) -> MonitoredService:
+        service = await self.uow.services.get_for_update(service_id)
+        if service is None:
+            raise ServiceNotFoundError({"service_id": str(service_id)})
+        return service
+
+    async def _require_no_deployments(self, service_id: UUID) -> None:
+        if await self.uow.deployments.has_for_service(service_id):
+            raise ServiceHasDeploymentsError({"service_id": str(service_id)})
 
     async def update_service(
         self, current_user: CurrentUser, service_id: UUID, changes: ServiceChanges
     ) -> MonitoredServiceDTO:
         service = await self._load(current_user, service_id, Permission.PROJECT_MANAGE)
         await self._config.lock_catalog(current_user, service.project_id)
-        if changes.environment_id is not None:
+        service = await self._lock_service(service_id)
+        if changes.environment_id is not None and changes.environment_id != service.environment_id:
             await self._require_environment(service.project_id, changes.environment_id)
+            await self._require_no_deployments(service_id)
             service.environment_id = changes.environment_id
         if changes.name is not None:
             service.name = changes.name
@@ -108,7 +153,8 @@ class MonitoredServiceService:
     async def _load(
         self, current_user: CurrentUser, service_id: UUID, permission: Permission
     ) -> MonitoredService:
-        service = await self.uow.services.get_by_id(service_id)
+        async with self.uow.read_before_access():
+            service = await self.uow.services.get_by_id(service_id)
         if service is None:
             raise ServiceNotFoundError({"service_id": str(service_id)})
         try:
@@ -151,32 +197,38 @@ class MonitoredServiceService:
         if target is None or target.project_id != service.project_id:
             raise DependencyInvalidError({"to_service_id": str(to_service_id)})
         await self.uow.dependencies.upsert(service.project_id, service_id, to_service_id, kind)
-        await self._config.catalog_changed(current_user, service.project_id)
+        await self.uow.commit()
 
     async def delete_dependency(
         self, current_user: CurrentUser, service_id: UUID, to_service_id: UUID
     ) -> None:
-        service = await self._load(current_user, service_id, Permission.PROJECT_MANAGE)
+        await self._load(current_user, service_id, Permission.PROJECT_MANAGE)
         await self.uow.dependencies.delete(service_id, to_service_id, None)
-        await self._config.catalog_changed(current_user, service.project_id)
+        await self.uow.commit()
+
+    async def health_counts(
+        self, current_user: CurrentUser, project_id: UUID, environment_id: UUID | None
+    ) -> tuple[int, int]:
+        await self._access.require(project_id, current_user, Permission.PROJECT_READ)
+        return await self.uow.services.health_counts(project_id, environment_id, datetime.now(UTC))
 
     async def topology(
         self, current_user: CurrentUser, project_id: UUID, environment_id: UUID
     ) -> Topology:
         await self._access.require(project_id, current_user, Permission.PROJECT_READ)
-        services = await self.uow.services.list_all(project_id, environment_id, 1000)
-        service_ids = {service.id for service in services}
+        services = await self.uow.services.topology_health(project_id, environment_id, 1000)
+        service_ids = {service_id for service_id, _ in services}
+        now = datetime.now(UTC)
         health = []
-        for service in services:
-            row = await self.uow.health.get(service.id)
-            if row is None or row.expires_at <= datetime.now(UTC):
+        for service_id, row in services:
+            if row is None or row.expires_at <= now:
                 health.append(
                     ServiceHealth(
-                        service_id=service.id,
+                        service_id=service_id,
                         status="unknown",
                         error_rate_pct=None,
                         latency_p95_ms=None,
-                        updated_at=datetime.now(UTC),
+                        updated_at=now,
                     )
                 )
             else:
@@ -199,7 +251,7 @@ class MonitoredServiceService:
             for edge in await self.uow.topology.list_edges(project_id)
             if edge.from_service_id in service_ids and edge.to_service_id in service_ids
         )
-        return Topology(services=tuple(health), edges=edges, generated_at=datetime.now(UTC))
+        return Topology(services=tuple(health), edges=edges, generated_at=now)
 
     async def service_health(self, current_user: CurrentUser, service_id: UUID) -> ServiceHealth:
         service = await self._load(current_user, service_id, Permission.PROJECT_READ)

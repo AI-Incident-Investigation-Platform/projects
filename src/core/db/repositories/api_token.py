@@ -11,6 +11,10 @@ from src.core.db.repositories.base import BaseRepository
 class ApiTokenRepository(BaseRepository[ApiToken]):
     model = ApiToken
 
+    async def hashes_for_environment(self, environment_id: UUID) -> Sequence[str]:
+        query = select(ApiToken.token_hash).where(ApiToken.environment_id == environment_id)
+        return (await self._session.scalars(query)).all()
+
     async def list_for_project(
         self, project_id: UUID, page: int, per_page: int
     ) -> tuple[Sequence[ApiToken], int]:

@@ -34,3 +34,7 @@ url = "amqp://projects:change-me@rabbitmq.infra:5672/aiip"
 [users]
 timeout_seconds = 2
 http_keepalive_seconds = 30
+[references]
+integrations_url = "http://integrations.apps:8007"
+content_url = "http://content.apps:8008"
+timeout_seconds = 2

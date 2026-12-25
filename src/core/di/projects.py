@@ -15,6 +15,7 @@ from src.api.project_config.service import ProjectConfigService
 from src.api.project_deletion.service import ProjectDeletionService
 from src.api.projects.service import ProjectService
 from src.core.access.service import ProjectAccess
+from src.core.catalog_references import CatalogReferences
 from src.core.project_deletion import ProjectCleanup
 from src.worker.deployments.service import DeploymentService
 from src.worker.integrations.health import ServiceHealthService
@@ -23,6 +24,7 @@ from src.worker.token_usage.service import TokenUsageService
 
 
 class ProjectsProvider(Provider):
+    catalog_references = provide(CatalogReferences, scope=Scope.APP)
     project_access = provide(ProjectAccess, scope=Scope.REQUEST)
     acl_service = provide(AclService, scope=Scope.REQUEST)
     catalog_service = provide(ProjectCatalogService, scope=Scope.REQUEST)

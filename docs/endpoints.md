@@ -35,15 +35,17 @@ Gateway ограничивает сервис: 50 запросов/с, burst 100
 | `GET /api/v1/projects/{project_id}/environments` | `project.read` | `page`, `per_page` | `200` `{items: [Environment], page, per_page, total, pages}` |
 | `POST /api/v1/projects/{project_id}/environments` | `project.manage` | `{name, slug, is_production?}` | `201` `Environment` |
 | `PATCH /api/v1/environments/{environment_id}` | `project.manage` | `{name?, slug?, is_production?}` | `200` `Environment` |
+| `DELETE /api/v1/environments/{environment_id}` | `project.manage` | — | `204`, удаляет и токены окружения; `409` при наличии сервисов, правил алертов или интеграций (`environment.has_integrations`); `503 catalog.references_unavailable`, если проверка связей недоступна |
 | `GET /api/v1/projects/{project_id}/services` | `project.read` | `environment_id?`, `page`, `per_page` | `200` `{items: [Service], page, per_page, total, pages}` |
 | `POST /api/v1/projects/{project_id}/services` | `project.manage` | `ServiceWrite` | `201` `Service` |
 | `GET /api/v1/services/{service_id}` | `project.read` | — | `200` `Service` |
-| `PATCH /api/v1/services/{service_id}` | `project.manage` | поля `ServiceWrite`, все необязательны | `200` `Service` |
+| `PATCH /api/v1/services/{service_id}` | `project.manage` | поля `ServiceWrite`, все необязательны | `200` `Service`; `409` при смене окружения с историей выкаток |
+| `DELETE /api/v1/services/{service_id}` | `project.manage` | — | `204`; `409` при наличии выкаток или ссылок из репозиториев и документов (`service.has_links`); `503 catalog.references_unavailable`, если проверка связей недоступна |
 | `GET /api/v1/services/{service_id}/dependencies` | `project.read` | — | `200` `{items: [Dependency]}` |
 | `PUT /api/v1/services/{service_id}/dependencies/{to_service_id}` | `project.manage` | `{kind?}` | `204`; связать можно только два сервиса одного проекта |
 | `DELETE /api/v1/services/{service_id}/dependencies/{to_service_id}` | `project.manage` | — | `204` |
 | `GET /api/v1/services/{service_id}/health` | `project.read` | — | `200` `ServiceHealth`; пишется из `service.health_changed`, без свежих наблюдений — `unknown` |
-| `GET /api/v1/projects/{project_id}/topology` | `project.read` | `environment_id` | `200` `Topology` |
+| `GET /api/v1/projects/{project_id}/topology` | `project.read` | `environment_id` | `200` `Topology`: первые 1000 сервисов по ID, без актуального наблюдения — `unknown` |
 | `GET /api/v1/projects/{project_id}/deployments` | `project.read` | `environment_id?`, `service_id?`, `page`, `per_page` | `200` `{items: [Deployment], page, per_page, total, pages}`, по времени выкатки, свежие сверху |
 | `GET /api/v1/services/{service_id}/deployments` | `project.read` | `page`, `per_page` | `200` `{items: [Deployment], page, per_page, total, pages}` |
 | `GET /api/v1/deployments/{deployment_id}` | `project.read` | — | `200` `Deployment`; нет доступа или нет выкатки — `404` |
@@ -105,16 +107,20 @@ Gateway ограничивает сервис: 50 запросов/с, burst 100
 | Метод и путь | Кто зовёт | Ответ |
 |---|---|---|
 | `GET /health` | kubelet: liveness, startup | `200 {status: "ok"}`, зависимостей не проверяет |
+| `POST /internal/v1/projects/{project_id}/catalog/validate` | `content`, `integrations`: пользовательский Bearer, `project.read` | `{kind: "service" или "environment", ids: 1–100 UUID}`. Меняет версии целей, `204` после commit, `404` при отсутствии хотя бы одной цели в проекте, `401/403` при отказе доступа, `422` при неверном теле |
 | `GET /ready` | kubelet: readiness | `200`, если доступны Postgres и Dragonfly; иначе `503` |
 | `GET /metrics` | Alloy | метрики Prometheus |
 | `GET /internal/v1/api-tokens/{sha256}` | `ingest` при промахе токена в Dragonfly (`aiip-kit`, `DragonflyApiTokenReader`) | `200` — снимок токена по `backend/decisions.md`, пункт 2, `Cache-Control: no-store`, заодно в Dragonfly; неизвестный digest — `404 api_token.unknown` и отрицательная запись на секунду. Scope `projects.tokens.read` |
 | `GET /internal/v1/acl/recipients?project_id={uuid}` | Только `notifications`, scope `projects.acl.read` | `200` `{acl_version, user_ids}`, `no-store`; отсутствующий или удаляемый проект — `0, []`. Без служебного JWT — `401`, другой сервис или scope — `403` |
 | `GET /internal/v1/projects/{project_id}/catalog` | `integrations`, MCP (`aiip-kit`) | `200` — сервисы проекта с `external_names` и связями; `Cache-Control: no-store`. Scope `projects.catalog.read` |
+| `GET /internal/v1/projects/{project_id}/health-counts` | `incidents` от имени пользователя, `project.read` | Необязательный `environment_id`. `200 {healthy_services, total_services}`, `no-store`. Все сервисы в выборке, здоровы только с актуальным `healthy`. Нет сессии — `401`, нет права — `403`, проект недоступен — `404`, неверный UUID — `422`, сбой зависимости — `503` |
 | `GET /internal/v1/projects/{project_id}/investigation-context` | `incidents`, MCP (`aiip-kit`) | `200` — сервисы и выкатки за окно времени (`from`/`to`, `service_id` повторяется), выкатки с `commit_sha` и без `source_url`; `Cache-Control: no-store`. Scope `projects.config.read` |
 | `GET /internal/v1/ingest/receipts/{receipt_id}` | `incidents` — публичный путь квитанций `/api/v1/ingest/receipts/{id}` | `200` `{receipt_id, project_id, status: "stored"|"duplicate"|"rejected", created_at}`; неизвестная — `404 receipt.not_found`. Scope `projects.receipts.read` |
 | `GET /internal/v1/acl?project_id=&user_id=` | любой сервис при промахе прав в Dragonfly (`aiip-kit`, `HttpAclSource`) | `200` — снимок прав по `backend/decisions.md`, пункт 1, `Cache-Control: no-store`; заодно кладёт его в Dragonfly. Не участник — `member` и `role` равны `null`, неизвестный проект — `project_state: "missing"` |
 
-`/internal` требует служебный токен `auth` (`Authorization: Bearer`,
+Для `health-counts` используется пользовательская сессия: `incidents`
+передаёт access-токен в `Authorization: Bearer`. Остальной `/internal`
+требует служебный токен `auth` (`Authorization: Bearer`,
 `token_use=service`) с `aud` `projects` и scope эндпоинта;
 пользовательский токен сюда не подходит — `401`.
 
@@ -138,6 +144,9 @@ request_id, details?}}`; `request_id` — `trace_id` запроса, он же �
 | `api_token.not_found` | 404 | токена нет в этом проекте |
 | `project.slug_taken` | 409 | `slug` проекта занят |
 | `environment.slug_taken` | 409 | `slug` окружения в проекте занят |
+| `environment.has_services` | 409 | в окружении остались сервисы |
+| `environment.has_rules` | 409 | правило алертов ссылается на окружение |
+| `service.has_deployments` | 409 | сервис с выкатками нельзя удалить или перенести в другое окружение |
 | `service.name_taken` | 409 | имя сервиса в окружении занято |
 | `service.environment_invalid` | 422 | окружения нет в этом проекте; `details.environment_id` |
 | `service.dependency_invalid` | 422 | связь сервиса с самим собой или с сервисом другого проекта |
@@ -163,3 +172,10 @@ request_id, details?}}`; `request_id` — `trace_id` запроса, он же �
 | `db.unavailable`, `cache.unavailable` | 503 | Postgres или Dragonfly недоступны |
 | `service.overloaded` | 503 | под перегружен; заголовок `Retry-After` |
 | `internal_error` | 500 | всё непредусмотренное; подробности только в логе |
+### Проверка сервисов алерта
+
+`POST /internal/v1/projects/{project_id}/alert-services` — incidents,
+JWT `projects.config.read` (401/403). `environment_id`, массив `service_ids`,
+необязательное `external_name`. Только чтение: возвращает `null` для чужого
+или удалённого окружения, иначе совпавшие сервисы. По имени возвращает
+не более двух записей, чтобы вызывающий отличал неоднозначное совпадение.

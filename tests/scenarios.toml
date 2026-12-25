@@ -306,7 +306,7 @@ domain = "projects"
 
 [[scenario]]
 id = "CATALOG-001"
-title = "Связи сервисов сохраняются, проверяются на тот же проект и публикуют catalog.changed"
+title = "Связи сервисов сохраняются, проверяются на тот же проект без публикации событий каталога"
 layer = "integration"
 domain = "projects"
 
@@ -325,6 +325,12 @@ domain = "projects"
 [[scenario]]
 id = "CATALOG-004"
 title = "service.health_changed обновляет здоровье своего сервиса и не перетирает свежее наблюдение"
+layer = "integration"
+domain = "projects"
+
+[[scenario]]
+id = "CATALOG-006"
+title = "Счётчики учитывают все сервисы проекта, а топология читает состояния одной выборкой в пределах 1000 сервисов"
 layer = "integration"
 domain = "projects"
 
@@ -389,6 +395,18 @@ layer = "integration"
 domain = "projects"
 
 [[scenario]]
+id = "ACL-007"
+title = "Одновременные промахи участника читают один снимок, отзыв сессии действует сразу"
+layer = "integration"
+domain = "projects"
+
+[[scenario]]
+id = "ACL-006"
+title = "При промахе ACL одного свободного соединения хватает для чтения списка и изменения сервиса"
+layer = "integration"
+domain = "projects"
+
+[[scenario]]
 id = "INGEST-TOKEN-001"
 title = "GET /internal/v1/api-tokens/{sha256}: только служебный токен с projects.tokens.read; неизвестный digest — 404 и отрицательная запись на секунду"
 layer = "integration"
@@ -408,7 +426,7 @@ domain = "projects"
 
 [[scenario]]
 id = "PROJECTS-EVENTS-001"
-title = "Фактические изменения проекта, приглашения и членства записывают события в outbox"
+title = "Outbox хранит приглашения, вступления и выходы; смена роли двигает версию ACL"
 layer = "integration"
 domain = "projects"
 
@@ -461,3 +479,21 @@ id = "ARCH-LAYOUT-001"
 title = "Конфиг находится в core и загружает TOML из корня репозитория"
 layer = "unit"
 domain = "architecture"
+
+[[scenario]]
+id = "CATALOG-007"
+title = "Переименование сохраняется без новой версии, удаление сервиса обновляет снимок и публикует config.changed"
+layer = "integration"
+domain = "projects"
+
+[[scenario]]
+id = "CATALOG-008"
+title = "Валидация после проверки ссылок отменяет удаление сервиса и окружения до повтора"
+layer = "integration"
+domain = "projects"
+
+[[scenario]]
+id = "INGEST-TOKEN-004"
+title = "Удаление окружения сразу блокирует его токен в Dragonfly и удаляет из базы"
+layer = "integration"
+domain = "projects"

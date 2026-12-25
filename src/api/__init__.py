@@ -10,6 +10,7 @@ from src.api.ingest_tokens.v1.router import router as ingest_tokens_v1_router
 from src.api.investigation_context.v1.router import router as investigation_context_v1_router
 from src.api.invitations.v1.router import router as invitations_v1_router
 from src.api.members.v1.router import router as members_v1_router
+from src.api.monitored_services.v1.router import internal_router as internal_services_v1_router
 from src.api.monitored_services.v1.router import router as services_v1_router
 from src.api.project_config.v1.router import internal_router as internal_config_v1_router
 from src.api.project_config.v1.router import router as config_v1_router
@@ -38,6 +39,7 @@ internal_v1_router.include_router(ingest_receipts_v1_router)
 internal_v1_router.include_router(ingest_tokens_v1_router)
 internal_v1_router.include_router(investigation_context_v1_router)
 internal_v1_router.include_router(internal_config_v1_router)
+internal_v1_router.include_router(internal_services_v1_router)
 
 internal_router = APIRouter(prefix="/internal")
 internal_router.include_router(internal_v1_router)

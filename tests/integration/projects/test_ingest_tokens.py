@@ -152,3 +152,21 @@ async def test_token_used_moves_last_used_at_forward_only(
         assert await last_used() == later
     finally:
         await connection.close()
+
+
+@pytest.mark.case(id="INGEST-TOKEN-004")
+async def test_environment_delete_invalidates_cached_key(
+    client: AsyncClient, sign_in: SignIn
+) -> None:
+    project, body, headers = await issue(client, sign_in)
+    token_hash = digest(body["secret"])
+    active = await cached(token_hash)
+    assert active["state"] == "active"
+    url = f"/api/v1/environments/{active['environment_id']}"
+    assert (await client.delete(url, headers=headers)).status_code == 204
+    invalidated = await cached(token_hash)
+    assert invalidated["state"] == "unknown"
+    assert invalidated["ver"] > active["ver"]
+    assert (await lookup(client, token_hash)).status_code == 404
+    tokens = await client.get(f"/api/v1/projects/{project['id']}/api-tokens", headers=headers)
+    assert tokens.json()["items"] == []

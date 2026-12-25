@@ -1,3 +1,4 @@
+from aiip_kit.catalog_guards import catalog_guard_table
 from aiip_kit.outbox.tables import inbox_table, outbox_table
 
 from src.core.db.models.api_token import ApiToken
@@ -16,6 +17,7 @@ from src.core.db.models.role import Role
 from src.core.db.models.service_dependency import ServiceDependency
 from src.core.db.models.service_health import ServiceHealth
 
+catalog_guards = catalog_guard_table(Base.metadata)
 inbox = inbox_table(Base.metadata)
 outbox = outbox_table(Base.metadata)
 
@@ -35,6 +37,7 @@ __all__ = [
     "Role",
     "ServiceDependency",
     "ServiceHealth",
+    "catalog_guards",
     "inbox",
     "outbox",
 ]

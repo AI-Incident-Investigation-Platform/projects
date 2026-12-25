@@ -110,32 +110,8 @@ class ProjectConfigService:
         services = await self._catalog(project_id)
         if configuration.services != services:
             await self._publish(configuration, user, services=services)
-            await self._emit_catalog_changed(configuration, user)
         else:
-            await self._emit_catalog_changed(configuration, user)
-
-    async def catalog_changed(self, user: CurrentUser, project_id: UUID) -> None:
-        configuration = await self._latest(project_id)
-        await self._emit_catalog_changed(configuration, user)
-
-    async def _emit_catalog_changed(
-        self, configuration: ProjectConfigSnapshotPayload, user: CurrentUser
-    ) -> None:
-        project_id = configuration.project_id
-        await self.uow.outbox.add(
-            MessageV1.event(
-                "catalog.changed",
-                "projects",
-                {"project_id": str(project_id), "config_version": configuration.version},
-                project_id=project_id,
-                lifecycle_version=ACTIVE_LIFECYCLE_VERSION,
-                aggregate_type="project_catalog",
-                aggregate_id=project_id,
-                aggregate_version=configuration.version,
-                actor=Actor(kind="user", id=str(user.user_id)),
-            )
-        )
-        await self.uow.commit()
+            await self.uow.commit()
 
     async def _latest(self, project_id: UUID) -> ProjectConfigSnapshotPayload:
         row = await self.uow.config.latest(project_id)

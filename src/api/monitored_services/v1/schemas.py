@@ -1,11 +1,18 @@
 from datetime import datetime
-from typing import Annotated, Self
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 type HttpUrlString = Annotated[str, Field(max_length=2048, pattern=r"^https?://\S+$")]
 type ExternalName = Annotated[str, Field(min_length=1, max_length=160)]
+
+
+class CatalogValidationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["service", "environment"]
+    ids: list[UUID] = Field(min_length=1, max_length=100)
 
 
 class ServiceWriteRequest(BaseModel):
@@ -74,6 +81,11 @@ class DependencyResponse(BaseModel):
 
 class DependenciesResponse(BaseModel):
     items: list[DependencyResponse]
+
+
+class HealthCountsResponse(BaseModel):
+    healthy_services: int
+    total_services: int
 
 
 class ServiceHealthResponse(BaseModel):
