@@ -6,9 +6,10 @@ from aiip_kit.access.checker import AclCacheWriter
 from aiip_kit.access.model import FRESHNESS_MS, AclSnapshot
 from aiip_kit.errors import DependencyUnavailableError
 from redis.asyncio import Redis
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from src.core.db.exc import DatabaseUnavailableError
-from src.core.db.uow import CacheUnitOfWork
+from src.core.db.uow import UnitOfWork
 
 log = logging.getLogger(__name__)
 
@@ -24,8 +25,8 @@ class AclStore:
     задерживает отзыв доступа не дольше этого срока.
     """
 
-    def __init__(self, uow: CacheUnitOfWork, redis: Redis) -> None:
-        self.uow = uow
+    def __init__(self, session_factory: async_sessionmaker, redis: Redis) -> None:
+        self._session_factory = session_factory
         self._writer = AclCacheWriter(redis)
 
     async def fetch(self, project_id: UUID, user_id: UUID) -> AclSnapshot:
@@ -63,11 +64,10 @@ class AclStore:
         # время чтения берётся до запроса: свежесть отсчитывается от самого раннего момента
         observed_at_ms = time.time_ns() // 1_000_000
         try:
-            entry = await self.uow.projects.get_acl(project_id, user_id)
+            async with self._session_factory() as session:
+                entry = await UnitOfWork(session).projects.get_acl(project_id, user_id)
         except DatabaseUnavailableError as exc:
             raise DependencyUnavailableError("postgres") from exc
-        finally:
-            await self.uow.rollback()
         if entry is None:
             return AclSnapshot(
                 project_id=project_id,

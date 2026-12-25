@@ -83,8 +83,10 @@ class ProjectAccess:
             raise RoleNotGrantableError({"role": role_key}, {"role": role_key})
 
     async def _grant(self, project_id: UUID, current_user: CurrentUser) -> ProjectGrant:
-        if await self.uow.deletions.get_by_id(project_id) is not None:
-            raise ProjectNotFoundError({"project_id": str(project_id)})
+        # При промахе Dragonfly снимку ACL понадобится соединение из того же пула.
+        async with self.uow.read_before_access():
+            if await self.uow.deletions.get_by_id(project_id) is not None:
+                raise ProjectNotFoundError({"project_id": str(project_id)})
         principal = Principal(current_user.user_id, current_user.session_id)
         try:
             return await self._checker.grant(principal, project_id)

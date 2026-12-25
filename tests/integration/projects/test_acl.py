@@ -1,19 +1,91 @@
+import asyncio
 import json
+from contextlib import AsyncExitStack
 from uuid import uuid7
 
 import pytest
 from httpx import AsyncClient, Response
 from redis.asyncio import Redis
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.core.config import cfg
+from src.core.db.db import engine
 from src.core.db.enums import BuiltinRole
 from src.main import container
 from tests.integration.conftest import SignIn
 from tests.integration.projects.test_projects import create_project
+from tests.integration.projects.test_services import create_environment, create_service
 from tests.support.members import add_member
 from tests.support.tokens import issue_access_token, issue_service_token
 
 ACL_URL = "/internal/v1/acl"
+
+
+@pytest.mark.case(id="ACL-007")
+async def test_concurrent_misses_share_only_the_snapshot(
+    client: AsyncClient, sign_in: SignIn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    owner = await sign_in()
+    project = await create_project(client, owner.headers, "shop")
+    cache = await container.get(Redis)
+    members = f"projects:members:{project['id']}"
+    await cache.hdel(members, str(owner.user_id))
+    url = f"/api/v1/projects/{project['id']}/environments"
+    barrier = asyncio.Barrier(3)
+    execute = cache.execute_command
+    reads = 0
+
+    async def synchronized(*args, **kwargs):
+        result = await execute(*args, **kwargs)
+        if isinstance(result, list) and result[:1] == [b"miss"]:
+            await barrier.wait()
+        return result
+
+    def count_reads(conn, cursor, statement, parameters, context, executemany):
+        nonlocal reads
+        if "acl_version" in statement:
+            reads += 1
+
+    with monkeypatch.context() as patch:
+        patch.setattr(cache, "execute_command", synchronized)
+        event.listen(engine.sync_engine, "before_cursor_execute", count_reads)
+        try:
+            async with asyncio.timeout(5):
+                responses = await asyncio.gather(
+                    *(client.get(url, headers=owner.headers) for _ in range(3))
+                )
+        finally:
+            event.remove(engine.sync_engine, "before_cursor_execute", count_reads)
+    assert [response.status_code for response in responses] == [200, 200, 200]
+    assert reads == 1
+    await cache.delete(f"{cfg.auth.session_key_prefix}{owner.session_id}")
+    assert (await client.get(url, headers=owner.headers)).status_code == 401
+
+
+@pytest.mark.case(id="ACL-006")
+async def test_acl_miss_with_one_free_connection(client: AsyncClient, sign_in: SignIn) -> None:
+    owner = await sign_in()
+    project = await create_project(client, owner.headers, "shop")
+    environment = await create_environment(client, owner.headers, project["id"], "prod")
+    service = await create_service(client, owner.headers, project["id"], environment["id"], "api")
+    cache = await container.get(Redis)
+    members = f"projects:members:{project['id']}"
+    async with AsyncExitStack() as held:
+        for _ in range(cfg.database.pool_size + cfg.database.pool_max_overflow - 1):
+            await held.enter_async_context(engine.connect())
+
+        await cache.hdel(members, str(owner.user_id))
+        page = await client.get(f"/api/v1/projects/{project['id']}/services", headers=owner.headers)
+        assert page.status_code == 200
+        assert page.json()["items"][0]["id"] == service["id"]
+        assert (await cached_member(project["id"], owner.user_id))["role_key"] == "owner"
+
+        await cache.hdel(members, str(owner.user_id))
+        url = f"/api/v1/services/{service['id']}"
+        updated = await client.patch(url, headers=owner.headers, json={"description": "changed"})
+        assert updated.status_code == 200
+        assert (await client.get(url, headers=owner.headers)).json()["description"] == "changed"
 
 
 @pytest.mark.case(id="ACL-005")
