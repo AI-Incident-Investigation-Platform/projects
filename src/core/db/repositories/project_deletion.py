@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 
 from src.core.db.models.project_deletion import ProjectDeletion
 from src.core.db.repositories.base import BaseRepository
@@ -26,3 +26,15 @@ class ProjectDeletionRepository(BaseRepository[ProjectDeletion]):
         await self._session.execute(
             delete(ProjectDeletion).where(ProjectDeletion.finished_at <= cutoff)
         )
+
+    async def deadlines(self) -> tuple[datetime | None, datetime | None]:
+        deletion = ProjectDeletion
+        retry, finished = (
+            await self._session.execute(
+                select(
+                    func.min(deletion.next_attempt_at).filter(deletion.finished_at.is_(None)),
+                    func.min(deletion.finished_at),
+                )
+            )
+        ).one()
+        return retry, finished

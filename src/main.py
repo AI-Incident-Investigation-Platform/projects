@@ -74,9 +74,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         gc.collect()
         gc.freeze()
         event_relay = await container.get(OutboxRelay)
-        relay = asyncio.create_task(event_relay.run(stop))
+        wake = asyncio.Event()
+        relay = asyncio.create_task(
+            event_relay.run(
+                stop, cfg.database.async_database_url, channels={"project_cleanup": wake}
+            )
+        )
         consumers = asyncio.create_task(run_consumers(container, stop))
-        cleanup = asyncio.create_task(run_cleanup_maintenance(container, stop))
+        cleanup = asyncio.create_task(run_cleanup_maintenance(container, stop, wake))
         log.info("Сервис готов принимать запросы", extra={"event": "service.started"})
         yield
     finally:
