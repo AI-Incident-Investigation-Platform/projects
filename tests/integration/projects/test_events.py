@@ -53,24 +53,17 @@ async def test_project_and_membership_changes_write_outbox(
     bodies = await db.scalars(select(outbox.c.body).order_by(outbox.c.message_id))
     events = [MessageV1.model_validate(body) for body in bodies]
     assert [event.type for event in events] == [
-        "project.changed",
         "member.added",
-        "project.changed",
         "invitation.created",
         "letter.send",
         "member.added",
-        "member.role_changed",
         "member.removed",
     ]
     assert all(event.producer == "projects" for event in events)
     assert all(event.project_id == project_id and event.lifecycle_version == 1 for event in events)
-    assert events[1].data["role_key"] == "owner"
-    project_events = [event for event in events if event.type == "project.changed"]
-    assert [(event.aggregate_version, event.data["name"]) for event in project_events] == [
-        (1, "Shop"),
-        (2, "New"),
-    ]
-    assert events[3].data == {
+    assert events[0].data["role_key"] == "owner"
+    assert (await client.get(project_url, headers=owner.headers)).json()["name"] == "New"
+    assert events[1].data == {
         "project_id": str(project_id),
         "invitation_id": invitation["id"],
         "user_id": str(guest.user_id),
@@ -78,13 +71,12 @@ async def test_project_and_membership_changes_write_outbox(
         "role_key": "viewer",
         "expires_at": datetime.fromisoformat(invitation["expires_at"]).isoformat(),
     }
-    assert events[4].type == "letter.send"
-    assert events[4].data["template"] == "projects.invitation"
-    membership_events = events[5:]
-    assert [event.aggregate_version for event in membership_events] == [2, 3, 4]
+    assert events[2].type == "letter.send"
+    assert events[2].data["template"] == "projects.invitation"
+    membership_events = events[3:]
+    assert [event.aggregate_version for event in membership_events] == [2, 4]
     assert len({event.aggregate_id for event in membership_events}) == 1
-    assert membership_events[1].data["role_key"] == "developer"
-    assert membership_events[2].data == {
+    assert membership_events[1].data == {
         "project_id": str(project_id),
         "user_id": str(guest.user_id),
     }
@@ -112,7 +104,6 @@ async def test_relay_retries_the_same_message(
     )
     await db.commit()
 
-    assert await relay.run_once() == 1
     assert await relay.run_once() == 1
     assert await relay.run_once() == 0
     destination, message, _ = next(

@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.db.enums import BuiltinRole
-from src.core.db.models import Membership, Role
+from src.core.db.models import Membership, Role, outbox
 from tests.integration.conftest import Mailbox, SignIn, UsersDirectory
 from tests.integration.projects.test_projects import create_project
 from tests.support.members import add_member
@@ -166,6 +166,8 @@ async def test_ownership_is_transferred_and_previous_owner_becomes_admin(
     base = f"/api/v1/projects/{project['id']}"
     await add_member(db, project["id"], admin.user_id, BuiltinRole.ADMIN)
 
+    permissions = f"{base}/my-permissions"
+    before = (await client.get(permissions, headers=owner.headers)).json()
     transferred = await client.post(
         f"{base}/transfer",
         json={"new_owner_user_id": str(admin.user_id)},
@@ -175,6 +177,12 @@ async def test_ownership_is_transferred_and_previous_owner_becomes_admin(
     members = await client.get(f"{base}/members", headers=owner.headers)
 
     assert transferred.status_code == 204
+    for user, role in ((owner, "admin"), (admin, "owner")):
+        after = (await client.get(permissions, headers=user.headers)).json()
+        assert after["role"] == role
+        assert after["acl_version"] == before["acl_version"] + 1
+    role_events = select(outbox.c.body).where(outbox.c.body["type"].astext == "member.role_changed")
+    assert await db.scalar(role_events) is None
     assert {m["user_id"]: m["role"]["key"] for m in members.json()["items"]} == {
         str(owner.user_id): "admin",
         str(admin.user_id): "owner",
