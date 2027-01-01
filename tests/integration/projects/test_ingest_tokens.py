@@ -1,20 +1,24 @@
 import asyncio
 import hashlib
 import json
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
-from uuid import UUID
+from uuid import UUID, uuid7
 
 import aio_pika
 import pytest
-from aiip_kit.api_tokens.reader import ApiTokenInfo
+from aiip_kit.api_tokens.reader import ApiTokenInfo, DragonflyApiTokenReader
+from aiip_kit.errors import DependencyUnavailableError
 from aiip_kit.messaging.amqp import to_amqp
 from aiip_kit.messaging.message import MessageV1
 from httpx import AsyncClient, Response
 from redis.asyncio import Redis
-from sqlalchemy import select, update
+from redis.asyncio.connection import Connection
+from sqlalchemy import event, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.config import cfg
+from src.core.db.db import engine
 from src.core.db.models import ApiToken
 from src.main import container
 from src.worker.token_usage.consumer import TOKEN_USED, TokenUsageConsumer
@@ -53,6 +57,164 @@ async def issue(client: AsyncClient, sign_in: SignIn) -> tuple[dict, dict, dict[
     )
     assert issued.status_code == 201
     return project, issued.json(), owner.headers
+
+
+@pytest.mark.case(id="INGEST-TOKEN-008")
+async def test_usage_batches(client: AsyncClient, sign_in: SignIn, db: AsyncSession) -> None:
+    _, body, _ = await issue(client, sign_in)
+    uid = UUID(body["token"]["id"])
+    now = datetime.now(UTC)
+    consumer = TokenUsageConsumer(container)
+    queries = 0
+
+    def count(*args: object) -> None:
+        nonlocal queries
+        queries += 1
+
+    costs = []
+    for size in (0, 1, 25, 10_000):
+        now += timedelta(minutes=1)
+        items = [{"token_id": str(uuid7()), "last_used_at": now.isoformat()} for _ in range(size)]
+        if size:
+            items[0] = {"token_id": str(uid), "last_used_at": now.isoformat()}
+        if size > 1:
+            items[-1] = {
+                "token_id": str(uid),
+                "last_used_at": (now - timedelta(days=1)).isoformat(),
+            }
+        message = MessageV1(
+            kind="command", type=TOKEN_USED, producer="ingest", data={"items": items}
+        )
+        queries = 0
+        event.listen(engine.sync_engine, "before_cursor_execute", count)
+        try:
+            await consumer.handle(message, 1)
+        finally:
+            event.remove(engine.sync_engine, "before_cursor_execute", count)
+        costs.append(queries)
+        stored = await db.scalar(select(ApiToken.last_used_at).where(ApiToken.id == uid))
+        assert stored == (now if size else None)
+    assert costs == [0, 1, 1, 1]
+
+
+@pytest.mark.case(id="INGEST-TOKEN-006")
+async def test_concurrent_revoke_writes_once(
+    client: AsyncClient, sign_in: SignIn, db: AsyncSession
+) -> None:
+    project, body, headers = await issue(client, sign_in)
+    token_id = body["token"]["id"]
+    url = f"/api/v1/projects/{project['id']}/api-tokens/{token_id}"
+    await db.execute(select(ApiToken).where(ApiToken.id == token_id).with_for_update())
+    waiting = asyncio.Event()
+    reads = writes = 0
+
+    def observe(_conn: object, _cursor: object, statement: str, *args: object) -> None:
+        nonlocal reads, writes
+        if "FROM api_tokens" in statement:
+            reads += 1
+            if reads == 2:
+                waiting.set()
+        if statement.startswith("UPDATE api_tokens"):
+            writes += 1
+
+    event.listen(engine.sync_engine, "before_cursor_execute", observe)
+    try:
+        async with asyncio.timeout(10), asyncio.TaskGroup() as group:
+            tasks = [group.create_task(client.delete(url, headers=headers)) for _ in range(2)]
+            await waiting.wait()
+            await db.commit()
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", observe)
+    assert [task.result().status_code for task in tasks] == [204, 204]
+    assert writes == 1
+    assert (await cached(digest(body["secret"])))["state"] == "revoked"
+
+
+@pytest.mark.case(id="INGEST-TOKEN-007")
+async def test_deleted_token_batches(
+    client: AsyncClient, sign_in: SignIn, db: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    owner = await sign_in()
+    project = await create_project(client, owner.headers, "shop")
+    send = Connection.send_packed_command
+    calls = 0
+
+    async def counted(
+        self: Connection, command: bytes | str | Iterable[bytes], check_health: bool = True
+    ) -> None:
+        nonlocal calls
+        calls += 1
+        await send(self, command, check_health)
+
+    monkeypatch.setattr(Connection, "send_packed_command", counted)
+    costs = []
+    for size in (1, 25, 101):
+        env = await create_environment(client, owner.headers, project["id"], f"env-{size}")
+        hashes = [digest(f"test-{size}-{i}") for i in range(size)]
+        db.add_all(
+            ApiToken(
+                project_id=project["id"],
+                environment_id=env["id"],
+                created_by=owner.user_id,
+                token_hash=key,
+                name="test",
+                prefix="test",
+                scopes=["alert.ingest"],
+            )
+            for key in hashes
+        )
+        await db.commit()
+        assert (await lookup(client, hashes[0])).status_code == 200
+        calls = 0
+        response = await client.delete(f"/api/v1/environments/{env['id']}", headers=owner.headers)
+        assert response.status_code == 204
+        costs.append(calls)
+        for key in hashes:
+            assert (await cached(key))["state"] == "unknown"
+    assert 0 < costs[0] == costs[1] == costs[2] - 1, costs
+
+
+@pytest.mark.case(id="INGEST-TOKEN-005")
+async def test_delayed_response_after_revoke(client: AsyncClient, sign_in: SignIn) -> None:
+    project, body, headers = await issue(client, sign_in)
+    secret = body["secret"]
+    redis = await container.get(Redis)
+    now = (await cached(digest(secret)))["fresh_until_ms"] + 1
+    ready, release = asyncio.Event(), asyncio.Event()
+
+    async def service_token() -> str:
+        return issue_service_token("ingest", "projects", ["projects.tokens.read"])
+
+    async def delay(response: Response) -> None:
+        nonlocal now
+        if response.request.url.path.startswith("/internal/v1/api-tokens/"):
+            await response.aread()
+            ready.set()
+            await release.wait()
+            now = response.json()["fresh_until_ms"] + 1
+
+    reader = DragonflyApiTokenReader(
+        redis, client, "http://testserver", service_token, clock_ms=lambda: now
+    )
+
+    async def resolve() -> None:
+        with pytest.raises(DependencyUnavailableError, match="projects"):
+            await reader.resolve(secret)
+
+    client.event_hooks["response"].append(delay)
+    async with asyncio.timeout(10), asyncio.TaskGroup() as group:
+        pending = group.create_task(resolve())
+        await ready.wait()
+        revoked = await client.delete(
+            f"/api/v1/projects/{project['id']}/api-tokens/{body['token']['id']}", headers=headers
+        )
+        assert revoked.status_code == 204
+        release.set()
+        await pending
+    client.event_hooks["response"].remove(delay)
+    fresh_reader = DragonflyApiTokenReader(redis, client, "http://testserver", service_token)
+    info = await fresh_reader.resolve(secret)
+    assert info is not None and info.state == "revoked"
 
 
 @pytest.mark.case(id="INGEST-TOKEN-001")

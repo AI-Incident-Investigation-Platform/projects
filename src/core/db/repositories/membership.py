@@ -3,7 +3,7 @@ from uuid import UUID
 
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import aggregate_order_by
-from sqlalchemy.orm import joinedload
+from sqlalchemy.orm import joinedload, selectinload
 
 from src.core.db.dto.member import MemberDTO
 from src.core.db.dto.role import RoleDTO
@@ -24,14 +24,21 @@ class MembershipRepository(BaseRepository[Membership]):
         )
         return None if permissions is None else frozenset(permissions)
 
-    async def get_for_update(self, project_id: UUID, user_id: UUID) -> Membership | None:
+    async def lock_pair(
+        self, project_id: UUID, actor_id: UUID, target_id: UUID
+    ) -> dict[UUID, Membership]:
+        # После ожидания FOR UPDATE роль могла смениться. Читаем роли по новым
+        # role_id отдельным SELECT, встречные операции берут строки в одном порядке.
         query = (
             select(Membership)
-            .options(joinedload(Membership.role))
-            .where(Membership.project_id == project_id, Membership.user_id == user_id)
+            .options(selectinload(Membership.role))
+            .where(
+                Membership.project_id == project_id, Membership.user_id.in_([actor_id, target_id])
+            )
+            .order_by(Membership.user_id)
             .with_for_update(of=Membership)
         )
-        return await self._session.scalar(query)
+        return {row.user_id: row for row in await self._session.scalars(query)}
 
     async def get(self, project_id: UUID, user_id: UUID) -> Membership | None:
         query = (

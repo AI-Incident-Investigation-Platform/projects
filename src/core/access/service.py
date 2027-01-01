@@ -13,6 +13,7 @@ from src.core.access.exc import (
     RoleNotGrantableError,
 )
 from src.core.db.enums import Permission
+from src.core.db.models.project import Project
 from src.core.db.uow import UnitOfWork
 from src.core.security.dto import CurrentUser
 from src.core.security.exc import NotAuthenticatedError
@@ -61,6 +62,37 @@ class ProjectAccess:
             AccessUnavailableError: права не проверить — 503.
         """
         return (await self._grant(project_id, current_user)).permissions
+
+    async def lock_for_write(
+        self,
+        project_id: UUID,
+        user: CurrentUser,
+        permission: Permission,
+        *,
+        exclusive: bool = False,
+    ) -> tuple[Project, frozenset[str]]:
+        """После внешних проверок защищает запись до commit.
+
+        KEY SHARE совместим с независимыми записями, но ждёт FOR UPDATE
+        удаления и изменения участников. После ожидания нужен новый снимок
+        READ COMMITTED: в первом SELECT ещё могло не быть записи удаления.
+        """
+        project = (
+            await self.uow.projects.get_for_update(project_id)
+            if exclusive
+            else await self.uow.projects.get_for_key_share(project_id)
+        )
+        if project is None:
+            raise ProjectNotFoundError({"project_id": str(project_id)})
+        acl = await self.uow.projects.get_acl(project_id, user.user_id)
+        if acl is None or acl.deletion_version is not None or acl.role_key is None:
+            raise ProjectNotFoundError({"project_id": str(project_id)})
+        if permission not in acl.permissions:
+            raise PermissionDeniedError(
+                {"project_id": str(project_id), "permission": permission.value},
+                {"permission": permission.value},
+            )
+        return project, frozenset(acl.permissions)
 
     async def record_change(self, project_id: UUID) -> int:
         """Отмечает в текущей транзакции, что доступ к проекту меняется."""
