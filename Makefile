@@ -101,7 +101,7 @@ migrate-job:
 
 deploy:
 	@test -f $(TAG_FILE) || { echo "нет $(TAG_FILE): сначала make build"; exit 1; }
-	@grep -q "aiip-projects:latest" k8s/projects.yaml || { echo "в k8s/projects.yaml нет aiip-projects:latest — замена образа не сработает"; exit 1; }
+	@grep -q "aiip-projects:latest" k8s/deployment.yaml || { echo "в k8s/deployment.yaml нет aiip-projects:latest — замена образа не сработает"; exit 1; }
 	@set -euo pipefail; \
 	IMAGE=$$(cat $(TAG_FILE)); \
 	docker image inspect "$$IMAGE" >/dev/null; \
