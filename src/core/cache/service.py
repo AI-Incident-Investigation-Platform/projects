@@ -80,6 +80,7 @@ class CacheService:
 
     async def ping(self) -> None:
         try:
-            await self._client.connection().ping()
+            if not await self._client.connection().ping():
+                raise CacheUnavailableError
         except RedisError as exc:
             raise CacheUnavailableError from exc

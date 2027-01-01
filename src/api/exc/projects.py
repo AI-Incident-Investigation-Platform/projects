@@ -1,4 +1,9 @@
-from src.core.errors import ConflictError
+from src.core.errors import ConflictError, RuleViolationError
+
+
+class AvatarTooLargeError(RuleViolationError):
+    code = "request.invalid"
+    message = "Превышен допустимый размер аватара"
 
 
 class ProjectSlugTakenError(ConflictError):

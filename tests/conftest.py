@@ -11,6 +11,8 @@ from pathlib import Path
 import aio_pika
 import pytest
 import redis
+from aiobotocore.session import get_session
+from botocore.exceptions import BotoCoreError, ClientError
 from testcontainers.community.postgres import PostgresContainer
 from testcontainers.core.container import DockerContainer
 
@@ -25,6 +27,7 @@ _POSTGRES_KEY = pytest.StashKey[PostgresContainer]()
 _DRAGONFLY_KEY = pytest.StashKey[DockerContainer]()
 _JWKS_KEY = pytest.StashKey[ExitStack]()
 _RABBITMQ_KEY = pytest.StashKey[DockerContainer]()
+_SEAWEEDFS_KEY = pytest.StashKey[DockerContainer]()
 
 os.environ.update(
     {
@@ -41,6 +44,10 @@ os.environ.update(
         "RABBITMQ__URL": "amqp://test_only:test_only@127.0.0.1:1/aiip",
         "USERS__URL": "http://127.0.0.1:1",
         "TRACING__ENABLED": "false",
+        "S3__ENDPOINT_URL": "http://127.0.0.1:1",
+        "S3__ACCESS_KEY": "test_only",
+        "S3__SECRET_KEY": "test_only",
+        "S3__BUCKET": "projects",
     }
 )
 
@@ -142,6 +149,17 @@ def pytest_sessionstart(session: pytest.Session) -> None:
         pytest.exit(f"Integration-тестам нужен RabbitMQ, он не поднялся: {exc}", returncode=2)
     session.config.stash[_RABBITMQ_KEY] = rabbitmq
 
+    seaweedfs = (
+        DockerContainer("chrislusf/seaweedfs:4.48")
+        .with_command("server -dir=/data -s3 -s3.port=8333 -master.volumeSizeLimitMB=64")
+        .with_exposed_ports(8333)
+    )
+    session.config.stash[_SEAWEEDFS_KEY] = seaweedfs
+    seaweedfs.start()
+    endpoint = f"http://127.0.0.1:{seaweedfs.get_exposed_port(8333)}"
+    asyncio.run(_create_bucket(endpoint))
+    os.environ["S3__ENDPOINT_URL"] = endpoint
+
     # JWKS auth и профили users — тестовые серверы на localhost
     servers = ExitStack()
     os.environ["AUTH__JWKS_URL"] = servers.enter_context(jwks_server())
@@ -149,6 +167,25 @@ def pytest_sessionstart(session: pytest.Session) -> None:
     os.environ["REFERENCES__INTEGRATIONS_URL"] = os.environ["USERS__URL"]
     os.environ["REFERENCES__CONTENT_URL"] = os.environ["USERS__URL"]
     session.config.stash[_JWKS_KEY] = servers
+
+
+async def _create_bucket(endpoint: str) -> None:
+    deadline = time.monotonic() + 60
+    async with get_session().create_client(
+        "s3",
+        endpoint_url=endpoint,
+        aws_access_key_id="test_only",
+        aws_secret_access_key="test_only",
+        region_name="us-east-1",
+    ) as s3:
+        while True:
+            try:
+                await s3.create_bucket(Bucket="projects")
+                return
+            except BotoCoreError, ClientError, OSError:
+                if time.monotonic() > deadline:
+                    raise
+                await asyncio.sleep(0.5)
 
 
 async def _wait_for_rabbitmq(url: str) -> None:
@@ -165,6 +202,9 @@ async def _wait_for_rabbitmq(url: str) -> None:
 
 
 def pytest_sessionfinish(session: pytest.Session) -> None:
+    seaweedfs = session.config.stash.get(_SEAWEEDFS_KEY, None)
+    if seaweedfs is not None:
+        seaweedfs.stop()
     postgres = session.config.stash.get(_POSTGRES_KEY, None)
     if postgres is not None:
         postgres.stop()

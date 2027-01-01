@@ -24,7 +24,6 @@ from src.core.db.uow import UnitOfWork
 from src.core.email.dto import EmailLetter
 from src.core.email.enums import EmailTemplate
 from src.core.email.outbox import letter_outbox_entry
-from src.core.errors import InternalError
 from src.core.project_events import ProjectEvents
 from src.core.security.dto import CurrentUser
 from src.core.users.service import UsersService
@@ -61,13 +60,8 @@ class InvitationService:
         self._access.require_grantable(granter, role.permissions, role.key)
         if role.key == BuiltinRole.OWNER:
             raise InvitationOwnerTransferRequiredError({"role": role_key}, {"role": role_key})
-        if await self.uow.memberships.get_permissions(project_id, user_id) is not None:
-            raise AlreadyMemberError({"project_id": str(project_id), "user_id": str(user_id)})
-        project = await self.uow.projects.get_by_id(project_id)
-        if project is None:
-            raise InternalError({"project_id": str(project_id)})
-        # откат закрывает чтение до похода в users и делает ORM-объекты недоступными
-        project_dto, role_dto = ProjectDTO.from_orm(project), RoleDTO.from_orm(role)
+        await self._require_non_member(project_id, user_id)
+        role_dto = RoleDTO.from_orm(role)
         await self.uow.rollback()
 
         profiles = await self._users.get_profiles(
@@ -76,6 +70,11 @@ class InvitationService:
         if (invitee := profiles.get(user_id)) is None:
             raise InviteeInvalidError({"user_id": str(user_id)}, {"user_id": str(user_id)})
 
+        project, granter = await self._access.lock_for_write(
+            project_id, current_user, Permission.MEMBER_MANAGE
+        )
+        self._access.require_grantable(granter, role_dto.permissions, role_dto.key)
+        project_dto = ProjectDTO.from_orm(project)
         now = datetime.now(UTC)
         await self._expire_stale(project_id, user_id, now)
         invitation = Invitation(
@@ -95,6 +94,9 @@ class InvitationService:
             raise InvitationPendingError(
                 {"project_id": str(project_id), "user_id": str(user_id)}
             ) from exc
+        # Пока ждали users или уникальный индекс, прежнее приглашение могли
+        # принять. Теперь место pending занято до commit, проверяем свежий снимок.
+        await self._require_non_member(project_id, user_id)
         await self.uow.outbox.add(ProjectEvents.invitation_created(invitation, role_dto.key))
         inviter = profiles.get(current_user.user_id)
         inviter_name = (inviter.display_name or inviter.username) if inviter else "Участник AIIP"
@@ -151,6 +153,7 @@ class InvitationService:
     ) -> None:
         """Отзывает ждущее приглашение; приглашение с ответом не меняется."""
         await self._access.require(project_id, current_user, Permission.MEMBER_MANAGE)
+        await self._access.lock_for_write(project_id, current_user, Permission.MEMBER_MANAGE)
         invitation = await self.uow.invitations.get_in_project_for_update(project_id, invitation_id)
         if invitation is None:
             raise InvitationNotFoundError({"invitation_id": str(invitation_id)})
@@ -179,12 +182,17 @@ class InvitationService:
 
         Уже участник остаётся со своей ролью: приглашение не повышает и не понижает.
         """
+        if not await self.uow.invitations.lock_project_for_accept(
+            invitation_id, current_user.user_id
+        ):
+            raise InvitationNotFoundError({"invitation_id": str(invitation_id)})
         invitation = await self._answerable(current_user, invitation_id, InvitationStatus.ACCEPTED)
         if invitation.status == InvitationStatus.PENDING:
-            existing = await self.uow.memberships.get_permissions(
-                invitation.project_id, invitation.user_id
-            )
-            if existing is None:
+            # После ожидания блокировки новый снимок видит уже начатое удаление.
+            acl = await self.uow.projects.get_acl(invitation.project_id, invitation.user_id)
+            if acl is None or acl.deletion_version is not None:
+                raise InvitationNotFoundError({"invitation_id": str(invitation_id)})
+            if acl.role_key is None:
                 self.uow.memberships.add(
                     Membership(
                         project_id=invitation.project_id,
@@ -206,7 +214,7 @@ class InvitationService:
             invitation.status = InvitationStatus.ACCEPTED
             invitation.responded_at = datetime.now(UTC)
             await self.uow.commit()
-            if existing is None:
+            if acl.role_key is None:
                 await self._access.publish(invitation.project_id, invitation.user_id)
             log.info(
                 "Приглашение принято",
@@ -243,18 +251,24 @@ class InvitationService:
         invitation = await self.uow.invitations.get_for_update(invitation_id)
         if invitation is None or invitation.user_id != current_user.user_id:
             raise InvitationNotFoundError({"invitation_id": str(invitation_id)})
-        if invitation.status == answer:
+        status = invitation.status
+        if status == answer:
             return invitation
-        if invitation.status == InvitationStatus.PENDING and invitation.expires_at <= datetime.now(
-            UTC
-        ):
-            invitation.status = InvitationStatus.EXPIRED
-            await self.uow.commit()
-        if invitation.status != InvitationStatus.PENDING:
-            raise InvitationGoneError(
-                {"invitation_id": str(invitation_id), "status": invitation.status.value}
-            )
+        if status == InvitationStatus.PENDING and invitation.expires_at <= datetime.now(UTC):
+            status = InvitationStatus.EXPIRED
+            # Accept уже держит проект. После начала удаления возвращаем 410 без записи.
+            if answer != InvitationStatus.ACCEPTED or (
+                await self.uow.deletions.get_by_id(invitation.project_id) is None
+            ):
+                invitation.status = status
+                await self.uow.commit()
+        if status != InvitationStatus.PENDING:
+            raise InvitationGoneError({"invitation_id": str(invitation_id), "status": status.value})
         return invitation
+
+    async def _require_non_member(self, project_id: UUID, user_id: UUID) -> None:
+        if await self.uow.memberships.get_by_id((project_id, user_id)) is not None:
+            raise AlreadyMemberError({"project_id": str(project_id), "user_id": str(user_id)})
 
     async def _expire_stale(self, project_id: UUID, user_id: UUID, now: datetime) -> None:
         """Истёкшее ждущее приглашение помечается: иначе оно занимает место нового."""

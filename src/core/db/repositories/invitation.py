@@ -7,11 +7,24 @@ from sqlalchemy.orm import joinedload
 
 from src.core.db.enums import InvitationStatus
 from src.core.db.models.invitation import Invitation
+from src.core.db.models.project import Project
+from src.core.db.models.project_deletion import ProjectDeletion
 from src.core.db.repositories.base import BaseRepository
 
 
 class InvitationRepository(BaseRepository[Invitation]):
     model = Invitation
+
+    async def lock_project_for_accept(self, invitation_id: UUID, user_id: UUID) -> bool:
+        # До захвата приглашения берём блокировку, достаточную для UPDATE acl_version.
+        # Она совместима с KEY SHARE отзыва и конфликтует с FOR UPDATE удаления.
+        query = (
+            select(Project.id)
+            .join(Invitation, Invitation.project_id == Project.id)
+            .where(Invitation.id == invitation_id, Invitation.user_id == user_id)
+            .with_for_update(of=Project, key_share=True)
+        )
+        return await self._session.scalar(query) is not None
 
     async def get_for_update(self, invitation_id: UUID) -> Invitation | None:
         query = (
@@ -64,6 +77,9 @@ class InvitationRepository(BaseRepository[Invitation]):
                 Invitation.user_id == user_id,
                 Invitation.status == InvitationStatus.PENDING,
                 Invitation.expires_at > now,
+                ~select(ProjectDeletion.project_id)
+                .where(ProjectDeletion.project_id == Invitation.project_id)
+                .exists(),
             )
             .order_by(Invitation.id)
         )

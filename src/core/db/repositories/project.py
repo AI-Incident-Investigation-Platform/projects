@@ -1,9 +1,11 @@
 from uuid import UUID
 
-from sqlalchemy import func, select, true, update
+from sqlalchemy import ColumnElement, func, select, true, update
 
 from src.core.db.dto.acl import AclEntryDTO, RecipientsDTO
 from src.core.db.dto.project import ProjectDTO
+from src.core.db.enums import InvitationStatus
+from src.core.db.models.invitation import Invitation
 from src.core.db.models.membership import Membership
 from src.core.db.models.project import Project
 from src.core.db.models.project_deletion import ProjectDeletion
@@ -34,6 +36,49 @@ class ProjectRepository(BaseRepository[Project]):
 
     async def get_for_update(self, project_id: UUID) -> Project | None:
         return await self._session.get(Project, project_id, with_for_update=True)
+
+    async def get_for_key_share(self, project_id: UUID) -> Project | None:
+        return await self._session.get(
+            Project, project_id, with_for_update={"read": True, "key_share": True}
+        )
+
+    async def get_for_member(self, project_id: UUID, user_id: UUID) -> Project | None:
+        query = select(Project).where(
+            Project.id == project_id, self._active(), self._member(user_id)
+        )
+        return await self._session.scalar(query)
+
+    async def get_avatar_id(self, project_id: UUID, user_id: UUID) -> UUID | None:
+        invited = (
+            select(Invitation.id)
+            .where(
+                Invitation.project_id == Project.id,
+                Invitation.user_id == user_id,
+                Invitation.status == InvitationStatus.PENDING,
+                Invitation.expires_at > func.statement_timestamp(),
+            )
+            .exists()
+        )
+        query = select(Project.avatar_id).where(
+            Project.id == project_id, self._active(), self._member(user_id) | invited
+        )
+        return await self._session.scalar(query)
+
+    @staticmethod
+    def _active() -> ColumnElement[bool]:
+        return (
+            ~select(ProjectDeletion.project_id)
+            .where(ProjectDeletion.project_id == Project.id)
+            .exists()
+        )
+
+    @staticmethod
+    def _member(user_id: UUID) -> ColumnElement[bool]:
+        return (
+            select(Membership.project_id)
+            .where(Membership.project_id == Project.id, Membership.user_id == user_id)
+            .exists()
+        )
 
     async def remove(self, project: Project) -> None:
         await self._session.delete(project)

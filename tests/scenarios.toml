@@ -101,6 +101,12 @@ layer = "unit"
 domain = "api"
 
 [[scenario]]
+id = "DB-POOL-002"
+title = "Пул заменяет закрытое соединение до выдачи и повторно использует замену"
+layer = "integration"
+domain = "db"
+
+[[scenario]]
 id = "DB-POOL-001"
 title = "Исчерпанный пул соединений — недоступность БД (503), а не непредвиденная ошибка"
 layer = "integration"
@@ -157,6 +163,18 @@ domain = "security"
 [[scenario]]
 id = "SEC-JWKS-002"
 title = "Недоступный auth при неизвестном ключе — 503, а не 401"
+layer = "unit"
+domain = "security"
+
+[[scenario]]
+id = "SEC-JWKS-003"
+title = "Параллельные и повторные запросы различают отказ JWKS и отсутствие ключа до восстановления"
+layer = "unit"
+domain = "security"
+
+[[scenario]]
+id = "SEC-JWKS-004"
+title = "Некорректный kid в JWKS сохраняет прежние ключи до успешной ротации"
 layer = "unit"
 domain = "security"
 
@@ -263,6 +281,24 @@ layer = "integration"
 domain = "projects"
 
 [[scenario]]
+id = "MEMBER-016"
+title = "После начала удаления запоздавшие изменения участников не меняют роли и ACL и не отправляют письмо"
+layer = "integration"
+domain = "projects"
+
+[[scenario]]
+id = "MEMBER-017"
+title = "Удаление ждёт передачи владения и отказывает бывшему владельцу, другой проект доступен"
+layer = "integration"
+domain = "projects"
+
+[[scenario]]
+id = "MEMBER-015"
+title = "Две одновременные передачи от одного владельца меняют владельца и ACL один раз"
+layer = "integration"
+domain = "projects"
+
+[[scenario]]
 id = "MEMBER-014"
 title = "Участники разных ролей упорядочены по дате вступления и ID, права и даты соответствуют каждому участнику"
 layer = "integration"
@@ -337,6 +373,18 @@ domain = "projects"
 [[scenario]]
 id = "CATALOG-005"
 title = "Просроченное наблюдение здоровья сервиса отдаётся как unknown"
+layer = "integration"
+domain = "projects"
+
+[[scenario]]
+id = "INVITE-006"
+title = "Принятие ждёт удаления без блокировки приглашения и не добавляет участника после 202"
+layer = "integration"
+domain = "projects"
+
+[[scenario]]
+id = "INVITE-005"
+title = "Если приглашение принято за время ожидания users, новое приглашение и письмо не создаются"
 layer = "integration"
 domain = "projects"
 
@@ -470,6 +518,24 @@ title = "Изменения правил и бюджетов атомарно с
 layer = "integration"
 domain = "projects"
 [[scenario]]
+id = "PROJECTS-DELETION-005"
+title = "Последнее подтверждение завершает удаление один раз при одновременном повторе команды"
+layer = "integration"
+domain = "projects"
+
+[[scenario]]
+id = "PROJECTS-DELETION-004"
+title = "Удаление проекта ждёт фиксации изменения окружения или самого проекта"
+layer = "integration"
+domain = "projects"
+
+[[scenario]]
+id = "PROJECTS-DELETION-003"
+title = "После старта удаления отложенная запись не меняет проект и не отправляет приглашение"
+layer = "integration"
+domain = "projects"
+
+[[scenario]]
 id = "PROJECTS-DELETION-001"
 title = "Проект остаётся в удалении до подтверждений всех участников нужной версии"
 layer = "integration"
@@ -493,6 +559,54 @@ layer = "integration"
 domain = "projects"
 
 [[scenario]]
+id = "INGEST-TOKEN-006"
+title = "Параллельные отзывы записывают время отзыва только один раз"
+layer = "integration"
+domain = "projects"
+
+[[scenario]]
+id = "INGEST-TOKEN-007"
+title = "Удаление окружения инвалидирует все ключи ограниченными пакетами"
+layer = "integration"
+domain = "projects"
+
+[[scenario]]
+id = "INGEST-TOKEN-005"
+title = "После отзыва задержанный ответ за пределами окна свежести не разрешает доступ"
+layer = "integration"
+domain = "projects"
+
+[[scenario]]
+id = "CATALOG-011"
+title = "Пачка рёбер топологии сохраняет последнее значение пары и отбрасывает чужие связи"
+layer = "integration"
+domain = "projects"
+
+[[scenario]]
+id = "INGEST-TOKEN-008"
+title = "Пакет token.used обновляет время по максимуму без запроса на каждый токен"
+layer = "integration"
+domain = "projects"
+
+[[scenario]]
+id = "CATALOG-010"
+title = "Изменение каталога читает последний снимок ровно один раз"
+layer = "integration"
+domain = "projects"
+
+[[scenario]]
+id = "ENV-004"
+title = "Если удаление опередило PATCH, окружение остаётся удалённым и PATCH возвращает 404"
+layer = "integration"
+domain = "projects"
+
+[[scenario]]
+id = "CATALOG-009"
+title = "Страницы и пакеты каталога изолированы по проекту и не требуют SQL на каждый сервис"
+layer = "integration"
+domain = "projects"
+
+[[scenario]]
 id = "INGEST-TOKEN-004"
 title = "Удаление окружения сразу блокирует его токен в Dragonfly и удаляет из базы"
 layer = "integration"
@@ -503,3 +617,87 @@ id = "RELEASE-001"
 title = "Версия сервиса и OpenAPI совпадает с версией проекта в pyproject.toml"
 layer = "unit"
 domain = "architecture"
+
+[[scenario]]
+id = "API-HEALTH-001"
+title = "Готовность возвращает 503 до положительного ответа Dragonfly"
+layer = "unit"
+domain = "api"
+
+[[scenario]]
+id = "API-LOG-006"
+title = "При обрыве HTTP статус учитывается после отправки заголовков, диагностика безопасна"
+layer = "unit"
+domain = "api"
+
+[[scenario]]
+id = "PROJ-AVATAR-001"
+title = "Аватар доступен участникам и приглашённым, менять его может только управляющий"
+layer = "integration"
+domain = "projects"
+
+[[scenario]]
+id = "PROJ-AVATAR-002"
+title = "Аватар сверх лимита отклоняется без записи"
+layer = "integration"
+domain = "projects"
+
+[[scenario]]
+id = "PROJ-AVATAR-003"
+title = "Смена прав и удаление проекта до публикации запрещают изменение аватара"
+layer = "integration"
+domain = "projects"
+
+[[scenario]]
+id = "PROJ-AVATAR-004"
+title = "Сеть хранилища не удерживает соединение и строку проекта"
+layer = "integration"
+domain = "projects"
+
+[[scenario]]
+id = "PROJ-AVATAR-005"
+title = "После сбоя и повтора ссылка ведёт на сохранённый объект"
+layer = "integration"
+domain = "projects"
+
+[[scenario]]
+id = "PROJ-AVATAR-006"
+title = "Чтение при смене ссылки находит замену удалённого файла"
+layer = "integration"
+domain = "projects"
+
+[[scenario]]
+id = "PROJ-AVATAR-007"
+title = "Публикация под блокировкой проекта завершается до конкурирующей записи"
+layer = "integration"
+domain = "projects"
+
+[[scenario]]
+id = "PROJECTS-DELETION-006"
+title = "При занятых строках ожидание растёт до предела и сбрасывается после повтора удаления"
+layer = "unit"
+domain = "worker"
+
+[[scenario]]
+id = "API-AVATAR-001"
+title = "Ссылка ведёт на версию объекта в S3 и не раскрывает внутренний адрес"
+layer = "unit"
+domain = "api"
+
+[[scenario]]
+id = "API-AVATAR-002"
+title = "Ссылку по приглашению получает только адресат во входящих до срока ответа"
+layer = "unit"
+domain = "api"
+
+[[scenario]]
+id = "API-AVATAR-010"
+title = "Уборка аватаров повторяет сбой, подбирает поздний PUT и освобождает БД до S3"
+layer = "unit"
+domain = "api"
+
+[[scenario]]
+id = "API-AVATAR-011"
+title = "Публикация и уборка сериализованы, активный PUT защищён между транзакциями"
+layer = "integration"
+domain = "projects"

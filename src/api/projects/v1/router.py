@@ -95,6 +95,15 @@ async def delete_avatar(
 
 
 @router.get("/{project_id}/avatar")
-async def get_avatar(project_id: UUID, service: FromDishka[ProjectService]) -> Response:
-    obj = await service.get_avatar(project_id)
-    return Response(content=obj.data, media_type=obj.content_type)
+async def get_avatar(
+    project_id: UUID,
+    service: FromDishka[ProjectService],
+    current_user: FromDishka[CurrentUser],
+    v: UUID | None = None,
+) -> Response:
+    obj = await service.get_avatar(current_user, project_id, v)
+    return Response(
+        content=obj.data,
+        media_type=obj.content_type,
+        headers={"Cache-Control": "private, no-store"},
+    )

@@ -1,5 +1,6 @@
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
+from typing import Literal
 from uuid import UUID
 
 from aiip_kit.messaging.message import Actor, MessageV1
@@ -64,10 +65,11 @@ class ProjectCleanup:
         }
         if all(entry["status"] == "done" for entry in deletion.participants.values()):
             deletion.finished_at = datetime.now(UTC)
+            await self.uow.avatars.retire(project.id, project.avatar_id)
             await self.uow.projects.remove(project)
         await self.uow.commit()
 
-    async def maintain(self) -> float | None:
+    async def maintain(self) -> float | Literal["busy"] | None:
         now = datetime.now(UTC)
         retry, finished = await self.uow.deletions.deadlines()
         expires = finished + timedelta(days=7) if finished is not None else None
@@ -97,10 +99,11 @@ class ProjectCleanup:
             attempts = max(state["attempts"] for state in deletion.participants.values())
             deletion.next_attempt_at = now + timedelta(minutes=min(60, 2 ** min(attempts, 6)))
             await self._publish(deletion, participants)
-        if expires is not None and expires <= now:
+        purge = expires is not None and expires <= now
+        if purge:
             await self.uow.deletions.forget_completed_before(now - timedelta(days=7))
         await self.uow.commit()
-        return 0
+        return 0 if deletion is not None or purge else "busy"
 
     async def _publish(self, deletion: ProjectDeletion, participants: list[str]) -> None:
         await self.uow.outbox.add(
