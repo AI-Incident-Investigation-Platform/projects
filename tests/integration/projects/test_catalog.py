@@ -4,7 +4,7 @@ from uuid import UUID, uuid7
 import pytest
 from aiip_kit.messaging.message import MessageV1
 from httpx import AsyncClient
-from sqlalchemy import event, select
+from sqlalchemy import Integer, event, literal_column, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.db.db import engine
@@ -15,6 +15,196 @@ from tests.integration.conftest import SignIn
 from tests.integration.projects.test_projects import create_project
 from tests.integration.projects.test_services import create_environment, create_service
 from tests.support.tokens import issue_access_token, issue_service_token
+
+
+@pytest.mark.case(id="CATALOG-011")
+async def test_topology_batches(client: AsyncClient, sign_in: SignIn, db: AsyncSession) -> None:
+    owner = await sign_in()
+    project = await create_project(client, owner.headers, "shop")
+    prod = await create_environment(client, owner.headers, project["id"], "prod")
+    other = await create_project(client, owner.headers, "other")
+    env = await create_environment(client, owner.headers, other["id"], "prod")
+    foreign = await create_service(client, owner.headers, other["id"], env["id"], "other")
+    ids = [uuid7() for _ in range(501)]
+    db.add_all(
+        MonitoredService(id=uid, project_id=project["id"], environment_id=prod["id"], name=str(uid))
+        for uid in ids
+    )
+    await db.commit()
+    consumer = IntegrationsConsumer(container)
+    queries = 0
+
+    def count(*args: object) -> None:
+        nonlocal queries
+        queries += 1
+
+    costs = []
+    now = datetime.now(UTC)
+    for size in (1, 25, 500):
+        edges = [
+            {"from_service_id": str(ids[0]), "to_service_id": str(uid)} for uid in ids[1 : size + 1]
+        ]
+        if size > 1:
+            edges[-3] = {**edges[0], "last_observed_at": now.isoformat()}
+            edges[-2]["to_service_id"] = foreign["id"]
+            edges[-1]["to_service_id"] = str(ids[0])
+        message = MessageV1.event(
+            "topology.observed",
+            "integrations",
+            {"edges": edges},
+            project_id=UUID(project["id"]),
+            lifecycle_version=1,
+        )
+        queries = 0
+        event.listen(engine.sync_engine, "before_cursor_execute", count)
+        try:
+            await consumer.handle(message, 1)
+        finally:
+            event.remove(engine.sync_engine, "before_cursor_execute", count)
+        costs.append(queries)
+        rows = (
+            (await db.execute(select(ObservedEdge.to_service_id, ObservedEdge.last_observed_at)))
+            .tuples()
+            .all()
+        )
+        assert {uid for uid, _ in rows} == set(ids[1 : max(1, size - 3) + 1])
+        assert dict(rows)[ids[1]] == (now if size > 1 else None)
+    assert costs == [2, 2, 2]
+
+    # Для разных размеров пачки повтор не должен создавать новые версии строк.
+    versions = select(ObservedEdge.to_service_id, literal_column("xmin", Integer))
+    rewrites = []
+    for size in (1, 25, 500):
+        observations = [
+            {
+                "from_service_id": str(ids[0]),
+                "to_service_id": str(uid),
+                "last_observed_at": (now + timedelta(seconds=size)).isoformat(),
+            }
+            for uid in ids[1 : size + 1]
+        ]
+        fresh = MessageV1.event(
+            "topology.observed",
+            "integrations",
+            {"edges": observations},
+            project_id=UUID(project["id"]),
+        )
+        await consumer.handle(fresh, 1)
+        before = dict((await db.execute(versions)).tuples().all())
+        await consumer.handle(fresh, 1)
+        repeated = dict((await db.execute(versions)).tuples().all())
+        rewrites.append(sum(repeated[key] != value for key, value in before.items()))
+    assert rewrites == [0, 0, 0]
+    for size in (1, 25, 500):
+        for stamp in (now.isoformat(), None):
+            late = MessageV1.event(
+                "topology.observed",
+                "integrations",
+                {"edges": [{**edge, "last_observed_at": stamp} for edge in observations[:size]]},
+                project_id=UUID(project["id"]),
+            )
+            await consumer.handle(late, 1)
+            assert dict((await db.execute(versions)).tuples().all()) == before
+        assert await db.scalar(
+            select(ObservedEdge.last_observed_at).where(ObservedEdge.to_service_id == ids[1])
+        ) == now + timedelta(seconds=500)
+
+
+@pytest.mark.case(id="CATALOG-010")
+async def test_catalog_reads_snapshot_once(client: AsyncClient, sign_in: SignIn) -> None:
+    owner = await sign_in()
+    project = await create_project(client, owner.headers, "shop")
+    prod = await create_environment(client, owner.headers, project["id"], "prod")
+    reads = 0
+
+    def count(_conn: object, _cursor: object, statement: str, *args: object) -> None:
+        nonlocal reads
+        if "FROM config_snapshots" in statement:
+            reads += 1
+
+    event.listen(engine.sync_engine, "before_cursor_execute", count)
+    costs = []
+    try:
+        for index in range(5):
+            reads = 0
+            await create_service(client, owner.headers, project["id"], prod["id"], f"svc-{index}")
+            costs.append(reads)
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", count)
+    snapshot = await client.get(f"/api/v1/projects/{project['id']}/config", headers=owner.headers)
+    assert snapshot.json()["version"] == len(snapshot.json()["services"]) == 5
+    assert costs == [1] * 5
+
+
+@pytest.mark.case(id="CATALOG-009")
+async def test_catalog_batch_and_page_cost(
+    client: AsyncClient, sign_in: SignIn, db: AsyncSession
+) -> None:
+    owner, stranger = await sign_in(), await sign_in()
+    project = await create_project(client, owner.headers, "shop")
+    prod = await create_environment(client, owner.headers, project["id"], "prod")
+    other = await create_project(client, stranger.headers, "other")
+    env = await create_environment(client, stranger.headers, other["id"], "prod")
+    foreign = await create_service(client, stranger.headers, other["id"], env["id"], "other")
+    ids = [uuid7() for _ in range(201)]
+    db.add_all(
+        MonitoredService(id=uid, project_id=project["id"], environment_id=prod["id"], name=str(uid))
+        for uid in ids
+    )
+    await db.commit()
+    url = f"/api/v1/projects/{project['id']}/services"
+    internal = f"/internal/v1/projects/{project['id']}"
+    validate = internal + "/catalog/validate"
+    alerts = internal + "/alert-services"
+    token = issue_service_token("incidents", "projects", ["projects.config.read"])
+    auth = {"Authorization": f"Bearer {token}"}
+    queries = 0
+
+    def count(*args: object) -> None:
+        nonlocal queries
+        queries += 1
+
+    costs = []
+    event.listen(engine.sync_engine, "before_cursor_execute", count)
+    try:
+        for size in (1, 25, 100):
+            batch = [str(uid) for uid in ids[:size]]
+            queries = 0
+            page = await client.get(url, params={"per_page": 2 * size}, headers=owner.headers)
+            assert page.json()["total"] == 201
+            assert len(page.json()["items"]) == 2 * size
+            page_cost = queries
+            queries = 0
+            data = {"kind": "service", "ids": batch}
+            assert (
+                await client.post(validate, json=data, headers=owner.headers)
+            ).status_code == 204
+            validation_cost = queries
+            queries = 0
+            payload = {"environment_id": prod["id"], "service_ids": [*batch, foreign["id"]]}
+            result = await client.post(alerts, json=payload, headers=auth)
+            assert {row["id"] for row in result.json()} == set(batch)
+            costs.append((page_cost, validation_cost, queries))
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", count)
+    assert len(set(costs)) == 1
+    assert (
+        await client.get(url, headers=stranger.headers, params={"per_page": 200})
+    ).status_code == 404
+    assert (
+        await client.get(url, headers=owner.headers, params={"per_page": 201})
+    ).status_code == 422
+    assert (await client.post(validate, json=data, headers=stranger.headers)).status_code == 404
+    assert (await client.post(validate, json=data)).status_code == 401
+    assert (await client.post(alerts, json=payload)).status_code == 401
+    bad = issue_service_token("incidents", "projects", ["projects.tokens.read"])
+    denied = await client.post(alerts, json=payload, headers={"Authorization": f"Bearer {bad}"})
+    assert denied.status_code == 403
+    for values, expected in (([], 422), (batch + batch[:1], 422), ([foreign["id"]], 404)):
+        data = {"kind": "service", "ids": values}
+        assert (
+            await client.post(validate, json=data, headers=owner.headers)
+        ).status_code == expected
 
 
 @pytest.mark.case(id="CATALOG-001")
@@ -235,7 +425,13 @@ async def test_service_health_changed_updates_only_its_service(
         )
 
     consumer = IntegrationsConsumer(container)
-    await consumer.handle(event(first["id"], "degraded", observed, UUID(project["id"])), 1)
+    await consumer.handle(event(first["id"], "healthy", observed, UUID(project["id"])), 1)
+    changed = event(first["id"], "degraded", observed, UUID(project["id"]))
+    await consumer.handle(changed, 1)
+    version = select(literal_column("xmin", Integer)).select_from(ServiceHealth)
+    before = await db.scalar(version)
+    await consumer.handle(changed, 1)
+    assert await db.scalar(version) == before
     # чужой проект — наблюдение не применяется
     await consumer.handle(event(second["id"], "critical", observed, uuid7()), 1)
     # опоздавшее наблюдение не перетирает свежее

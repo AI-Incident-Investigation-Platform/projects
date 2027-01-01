@@ -1,11 +1,52 @@
+import asyncio
+
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.core.db.db import engine
 from src.core.db.enums import BuiltinRole
+from src.core.db.models import Environment
 from tests.integration.conftest import SignIn
 from tests.integration.projects.test_projects import create_project
+from tests.integration.projects.test_services import create_environment
 from tests.support.members import add_member
+
+
+@pytest.mark.case(id="ENV-004")
+async def test_patch_after_concurrent_delete(
+    client: AsyncClient, sign_in: SignIn, db: AsyncSession
+) -> None:
+    owner = await sign_in()
+    project = await create_project(client, owner.headers, "shop")
+    env = await create_environment(client, owner.headers, project["id"], "prod")
+    url = f"/api/v1/environments/{env['id']}"
+    row = await db.get(Environment, env["id"], with_for_update=True)
+    assert row is not None
+    await db.delete(row)
+    await db.flush()
+    writing = asyncio.Event()
+
+    def observe(_conn: object, _cursor: object, statement: str, *args: object) -> None:
+        if statement.startswith("UPDATE environments") or (
+            "FROM environments" in statement and "FOR UPDATE" in statement
+        ):
+            writing.set()
+
+    event.listen(engine.sync_engine, "before_cursor_execute", observe)
+    try:
+        async with asyncio.timeout(10), asyncio.TaskGroup() as group:
+            pending = group.create_task(
+                client.patch(url, headers=owner.headers, json={"name": "new"})
+            )
+            await writing.wait()
+            await db.commit()
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", observe)
+    assert pending.result().status_code == 404
+    assert pending.result().json()["error"]["code"] == "environment.not_found"
+    assert await db.get(Environment, env["id"]) is None
 
 
 @pytest.mark.case(id="ENV-001")

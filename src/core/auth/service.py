@@ -15,14 +15,21 @@ class AuthService:
     async def fetch_signing_keys(self) -> dict[str, RSAPublicKey]:
         """Публичные ключи подписи access-токенов из JWKS сервиса auth по `kid`."""
         try:
-            document = json.loads(await self._client.get_jwks())
+            entries = json.loads(await self._client.get_jwks())["keys"]
+            if not isinstance(entries, list):
+                raise ValueError("keys must be an array")
             keys: dict[str, RSAPublicKey] = {}
-            for jwk in document["keys"]:
+            for jwk in entries:
+                if not isinstance(jwk, dict):
+                    raise ValueError("JWK must be an object")
                 if jwk.get("alg") != "RS256" or jwk.get("use", "sig") != "sig":
                     continue
                 key = RSAAlgorithm.from_jwk(jwk)
                 if isinstance(key, RSAPublicKey):
-                    keys[str(jwk["kid"])] = key
+                    kid = jwk["kid"]
+                    if not isinstance(kid, str) or not kid:
+                        raise ValueError("kid must be a non-empty string")
+                    keys[kid] = key
         except (ValueError, KeyError, TypeError, InvalidKeyError) as exc:
             raise AuthBadResponseError({"reason": "malformed_jwks"}) from exc
         return keys

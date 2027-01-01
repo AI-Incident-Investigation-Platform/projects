@@ -55,7 +55,7 @@ async def list_my_invitations(
 ) -> InvitationsResponse:
     invitations = await service.list_mine(current_user)
     return InvitationsResponse(
-        items=[InvitationResponse.model_validate(i, from_attributes=True) for i in invitations]
+        items=[InvitationResponse.for_recipient(i, current_user.user_id) for i in invitations]
     )
 
 

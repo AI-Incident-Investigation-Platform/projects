@@ -1,7 +1,9 @@
 import json
 import logging
 import time
+from collections.abc import Sequence
 from datetime import UTC
+from itertools import batched
 from typing import Any
 
 from aiip_kit.api_tokens.reader import TOKEN_PREFIX
@@ -51,6 +53,7 @@ class ApiTokenCache:
 
     def __init__(self, uow: CacheUnitOfWork, redis: Redis) -> None:
         self.uow = uow
+        self._redis = redis
         self._store = redis.register_script(STORE)
 
     async def fetch(self, token_hash: str) -> dict[str, Any] | None:
@@ -82,18 +85,36 @@ class ApiTokenCache:
         await self._write(token_hash, snapshot)
         return snapshot if token is not None else None
 
-    async def invalidate_deleted(self, token_hash: str) -> None:
+    async def invalidate_deleted(self, hashes: Sequence[str]) -> None:
         # Версия 0 проиграла бы активной записи и запоздалому чтению до DELETE.
-        now = time.time_ns() // 1_000_000
-        await self._write(
-            token_hash,
-            {
+        for batch in batched(hashes, 100, strict=False):
+            now = time.time_ns() // 1_000_000
+            snapshot = {
                 "state": "unknown",
                 "ver": REVOKED_VERSION,
                 "observed_at_ms": now,
                 "fresh_until_ms": now + UNKNOWN_FRESHNESS_MS,
-            },
-        )
+            }
+            if len(batch) == 1:
+                await self._write(batch[0], snapshot)
+                continue
+            value = json.dumps(snapshot)
+            try:
+                async with self._redis.pipeline(transaction=False) as pipe:
+                    for token_hash in batch:
+                        pipe.eval(
+                            STORE,
+                            1,
+                            f"{TOKEN_PREFIX}{token_hash}",
+                            value,
+                            cfg.cache.api_token_ttl_seconds,
+                        )
+                    await pipe.execute()
+            except RedisError:
+                log.warning(
+                    "Ошибка инвалидации API-токенов в Dragonfly",
+                    extra={"event": "api_token.store_failed", "batch_size": len(batch)},
+                )
 
     async def _write(self, token_hash: str, snapshot: dict[str, Any]) -> None:
         try:

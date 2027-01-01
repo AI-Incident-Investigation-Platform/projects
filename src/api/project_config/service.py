@@ -18,7 +18,6 @@ from src.api.project_config.snapshot_payload import (
     ProjectConfigSnapshotPayload,
 )
 from src.core.access.acl import ACTIVE_LIFECYCLE_VERSION
-from src.core.access.exc import ProjectNotFoundError
 from src.core.access.service import ProjectAccess
 from src.core.db.enums import Permission
 from src.core.db.models.project_config_snapshot import ProjectConfigSnapshot
@@ -103,7 +102,10 @@ class ProjectConfigService:
         return budgets
 
     async def lock_catalog(self, user: CurrentUser, project_id: UUID) -> None:
-        await self._lock_for_update(user, project_id)
+        await self._access.require(project_id, user, Permission.PROJECT_MANAGE)
+        await self._access.lock_for_write(
+            project_id, user, Permission.PROJECT_MANAGE, exclusive=True
+        )
 
     async def commit_catalog(self, user: CurrentUser, project_id: UUID) -> None:
         configuration = await self._latest(project_id)
@@ -122,9 +124,7 @@ class ProjectConfigService:
     async def _lock_for_update(
         self, user: CurrentUser, project_id: UUID
     ) -> ProjectConfigSnapshotPayload:
-        await self._access.require(project_id, user, Permission.PROJECT_MANAGE)
-        if await self.uow.projects.get_for_update(project_id) is None:
-            raise ProjectNotFoundError({"project_id": str(project_id)})
+        await self.lock_catalog(user, project_id)
         return await self._latest(project_id)
 
     async def _check_environment(self, project_id: UUID, environment_id: UUID | None) -> None:

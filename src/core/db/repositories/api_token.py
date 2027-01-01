@@ -2,7 +2,7 @@ from collections.abc import Sequence
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text
 
 from src.core.db.models.api_token import ApiToken
 from src.core.db.repositories.base import BaseRepository
@@ -32,18 +32,31 @@ class ApiTokenRepository(BaseRepository[ApiToken]):
 
     async def get_in_project(self, project_id: UUID, token_id: UUID) -> ApiToken | None:
         return await self._session.scalar(
-            select(ApiToken).where(ApiToken.project_id == project_id, ApiToken.id == token_id)
+            select(ApiToken)
+            .where(ApiToken.project_id == project_id, ApiToken.id == token_id)
+            .with_for_update()
         )
 
     async def get_by_hash(self, token_hash: str) -> ApiToken | None:
         return await self._session.scalar(select(ApiToken).where(ApiToken.token_hash == token_hash))
 
-    async def mark_used(self, token_id: UUID, used_at: datetime) -> None:
-        """Сдвигает `last_used_at` только вперёд: повтор или опоздавшая пачка ничего не портят."""
-        await self._session.execute(
-            update(ApiToken)
-            .where(ApiToken.id == token_id)
-            .values(
-                last_used_at=func.greatest(func.coalesce(ApiToken.last_used_at, used_at), used_at)
+    async def mark_used(self, items: Sequence[tuple[UUID, datetime]]) -> None:
+        """Блокируем в порядке UUID, как при последовательном обновлении токенов."""
+        if not items:
+            return
+        ids, times = zip(*items, strict=True)
+        statement = text("""
+            WITH usage AS (
+                SELECT id, max(used_at) AS used_at
+                FROM unnest(CAST(:ids AS uuid[]), CAST(:times AS timestamptz[])) AS u(id, used_at)
+                GROUP BY id
+            ), locked AS (
+                SELECT t.id, u.used_at
+                FROM api_tokens t JOIN usage u ON t.id = u.id
+                WHERE t.last_used_at IS NULL OR t.last_used_at < u.used_at
+                ORDER BY t.id FOR NO KEY UPDATE OF t
             )
-        )
+            UPDATE api_tokens t SET last_used_at = greatest(t.last_used_at, l.used_at)
+            FROM locked l WHERE t.id = l.id
+        """)
+        await self._session.execute(statement, {"ids": ids, "times": times})

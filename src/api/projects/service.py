@@ -1,11 +1,12 @@
 import logging
-from uuid import UUID
+from uuid import UUID, uuid7
 
-from src.api.exc.projects import ProjectSlugTakenError
+from src.api.exc.projects import AvatarTooLargeError, ProjectSlugTakenError
 from src.api.projects.dto import ProjectChanges, ProjectInput
-from src.core.access.exc import ProjectNotFoundError
+from src.core.access.exc import PermissionDeniedError, ProjectNotFoundError
 from src.core.access.service import ProjectAccess
 from src.core.config import cfg
+from src.core.db.avatar_guard import AvatarGuard
 from src.core.db.dto.project import ProjectDTO
 from src.core.db.enums import BuiltinRole, Permission
 from src.core.db.exc import IntegrityViolationError
@@ -13,6 +14,7 @@ from src.core.db.models.membership import Membership
 from src.core.db.models.project import Project
 from src.core.db.pagination import Page, calc_pages
 from src.core.db.uow import UnitOfWork
+from src.core.errors import IntegrationError, PersistenceError
 from src.core.project_events import ProjectEvents
 from src.core.s3.dto import StoredObject
 from src.core.s3.service import S3Service
@@ -22,10 +24,13 @@ log = logging.getLogger(__name__)
 
 
 class ProjectService:
-    def __init__(self, uow: UnitOfWork, access: ProjectAccess, s3: S3Service) -> None:
+    def __init__(
+        self, uow: UnitOfWork, access: ProjectAccess, s3: S3Service, guard: AvatarGuard
+    ) -> None:
         self.uow = uow
         self._access = access
         self._s3 = s3
+        self._guard = guard
 
     async def list_projects(
         self, current_user: CurrentUser, page: int, per_page: int
@@ -63,15 +68,18 @@ class ProjectService:
 
     async def get_project(self, current_user: CurrentUser, project_id: UUID) -> ProjectDTO:
         await self._access.require(project_id, current_user, Permission.PROJECT_READ)
-        return ProjectDTO.from_orm(await self._load(project_id))
+        project = await self.uow.projects.get_for_member(project_id, current_user.user_id)
+        if project is None:
+            raise ProjectNotFoundError({"project_id": str(project_id)})
+        return ProjectDTO.from_orm(project)
 
     async def update_project(
         self, current_user: CurrentUser, project_id: UUID, changes: ProjectChanges
     ) -> ProjectDTO:
         await self._access.require(project_id, current_user, Permission.PROJECT_MANAGE)
-        project = await self.uow.projects.get_for_update(project_id)
-        if project is None:
-            raise ProjectNotFoundError({"project_id": str(project_id)})
+        project, _ = await self._access.lock_for_write(
+            project_id, current_user, Permission.PROJECT_MANAGE, exclusive=True
+        )
         name = project.name if changes.name is None else changes.name
         slug = project.slug if changes.slug is None else changes.slug
         description = project.description if changes.description is None else changes.description
@@ -81,12 +89,6 @@ class ProjectService:
         await self._flush_unique_slug(project.slug)
         await self.uow.commit()
         return ProjectDTO.from_orm(project)
-
-    async def _load(self, project_id: UUID) -> Project:
-        project = await self.uow.projects.get_by_id(project_id)
-        if project is None:
-            raise ProjectNotFoundError({"project_id": str(project_id)})
-        return project
 
     async def _flush_unique_slug(self, slug: str) -> None:
         try:
@@ -101,25 +103,28 @@ class ProjectService:
     ) -> None:
         await self._access.require(project_id, current_user, Permission.PROJECT_MANAGE)
         if len(data) > cfg.avatars.max_bytes:
-            raise ValueError("avatar too large")
-        import uuid as _u
-
-        avatar_id = _u.uuid7()
-        project = await self.uow.projects.get_for_update(project_id)
-        if project is None:
-            raise ProjectNotFoundError({"project_id": str(project_id)})
-        await self._s3.put(f"projects/{project_id}/{avatar_id}", data, content_type)
-        previous = project.avatar_id
-        project.avatar_id = avatar_id
-        project.avatar_content_type = content_type
-        await self.uow.commit()
-        if previous is not None:
+            raise AvatarTooLargeError(details={"max_bytes": cfg.avatars.max_bytes})
+        avatar_id = uuid7()
+        async with self._guard.hold(avatar_id):
+            self.uow.avatars.reserve(project_id, avatar_id)
+            await self.uow.commit()
+            await self._s3.put(f"projects/{project_id}/{avatar_id}", data, content_type)
             try:
-                await self._s3.delete(f"projects/{project_id}/{previous}")
-            except Exception:
-                log.warning(
-                    "Не удалось удалить старый аватар", extra={"project_id": str(project_id)}
-                )
+                project = await self._lock_avatar(current_user, project_id)
+                previous = project.avatar_id
+                project.avatar_id = avatar_id
+                project.avatar_content_type = content_type
+                await self.uow.avatars.publish(avatar_id)
+                await self.uow.avatars.retire(project_id, previous)
+                await self.uow.flush()
+            except ProjectNotFoundError, PermissionDeniedError, PersistenceError:
+                await self.uow.rollback()
+                await self._cleanup_avatar(project_id, avatar_id)
+                raise
+            # При потере подтверждения commit новый ключ уже может быть опубликован.
+            await self.uow.commit()
+        if previous is not None:
+            await self._cleanup_avatar(project_id, previous)
         log.info(
             "Аватар проекта установлен",
             extra={"event": "project.avatar_set", "project_id": str(project_id)},
@@ -127,25 +132,57 @@ class ProjectService:
 
     async def delete_avatar(self, current_user: CurrentUser, project_id: UUID) -> None:
         await self._access.require(project_id, current_user, Permission.PROJECT_MANAGE)
-        project = await self.uow.projects.get_for_update(project_id)
-        if project is None:
-            raise ProjectNotFoundError({"project_id": str(project_id)})
+        project = await self._lock_avatar(current_user, project_id)
         previous = project.avatar_id
         project.avatar_id = None
         project.avatar_content_type = None
+        await self.uow.avatars.retire(project_id, previous)
         await self.uow.commit()
         if previous is not None:
-            try:
-                await self._s3.delete(f"projects/{project_id}/{previous}")
-            except Exception:
-                log.warning("Не удалось удалить аватар", extra={"project_id": str(project_id)})
+            await self._cleanup_avatar(project_id, previous)
 
-    async def get_avatar(self, project_id: UUID) -> StoredObject:
-
+    async def _lock_avatar(self, current_user: CurrentUser, project_id: UUID) -> Project:
         project = await self.uow.projects.get_for_update(project_id)
-        if project is None or project.avatar_id is None:
+        if project is None:
             raise ProjectNotFoundError({"project_id": str(project_id)})
-        obj = await self._s3.get(f"projects/{project_id}/{project.avatar_id}")
+        # Смена роли и старт удаления берут ту же строку. Нужен свежий снимок после ожидания.
+        acl = await self.uow.projects.get_acl(project_id, current_user.user_id)
+        if acl is None or acl.deletion_version is not None or acl.role_key is None:
+            raise ProjectNotFoundError({"project_id": str(project_id)})
+        if Permission.PROJECT_MANAGE not in acl.permissions:
+            raise PermissionDeniedError(
+                {"project_id": str(project_id), "permission": Permission.PROJECT_MANAGE.value},
+                {"permission": Permission.PROJECT_MANAGE.value},
+            )
+        return project
+
+    async def _cleanup_avatar(self, project_id: UUID, avatar_id: UUID) -> None:
+        try:
+            await self._s3.delete(f"projects/{project_id}/{avatar_id}")
+            await self.uow.avatars.finish([avatar_id])
+            await self.uow.commit()
+        except IntegrationError, PersistenceError:
+            log.warning(
+                "Уборка аватара не подтверждена",
+                extra={"event": "project.avatar_cleanup_failed", "project_id": str(project_id)},
+            )
+
+    async def get_avatar(
+        self, current_user: CurrentUser, project_id: UUID, version: UUID | None
+    ) -> StoredObject:
+        async with self.uow.read_before_access():
+            avatar_id = await self.uow.projects.get_avatar_id(project_id, current_user.user_id)
+        if avatar_id is None or (version is not None and avatar_id != version):
+            raise ProjectNotFoundError({"project_id": str(project_id)})
+        obj = await self._s3.get(f"projects/{project_id}/{avatar_id}")
+        if obj is None and version is None:
+            # Между чтением ссылки и GET прежний объект могли заменить и удалить.
+            async with self.uow.read_before_access():
+                replacement = await self.uow.projects.get_avatar_id(
+                    project_id, current_user.user_id
+                )
+            if replacement is not None and replacement != avatar_id:
+                obj = await self._s3.get(f"projects/{project_id}/{replacement}")
         if obj is None:
             raise ProjectNotFoundError({"project_id": str(project_id)})
         return obj

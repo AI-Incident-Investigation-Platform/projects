@@ -8,6 +8,7 @@ from src.api.exc.members import (
     OwnRoleChangeError,
     RoleInvalidError,
 )
+from src.core.access.exc import PermissionDeniedError, ProjectNotFoundError
 from src.core.access.service import ProjectAccess
 from src.core.config import cfg
 from src.core.db.dto.member import MemberDTO
@@ -64,7 +65,10 @@ class MemberService:
         granter = await self._access.require(project_id, current_user, Permission.MEMBER_MANAGE)
         if user_id == current_user.user_id:
             raise OwnRoleChangeError({"project_id": str(project_id)})
-        member = await self._get_member(project_id, user_id)
+        _, actor, member = await self._lock_members(
+            project_id, current_user.user_id, user_id, Permission.MEMBER_MANAGE
+        )
+        granter = granter.intersection(actor.role.permissions)
         self._access.require_grantable(granter, member.role.permissions, member.role.key)
         role = await self.uow.roles.get_by_key(role_key)
         if role is None:
@@ -99,8 +103,11 @@ class MemberService:
             granter = await self._access.member_permissions(project_id, current_user)
         else:
             granter = await self._access.require(project_id, current_user, Permission.MEMBER_MANAGE)
-        member = await self._get_member(project_id, user_id)
+        _, actor, member = await self._lock_members(
+            project_id, current_user.user_id, user_id, None if leaving else Permission.MEMBER_MANAGE
+        )
         if not leaving:
+            granter = granter.intersection(actor.role.permissions)
             self._access.require_grantable(granter, member.role.permissions, member.role.key)
         await self._keep_an_owner(member)
         await self.uow.memberships.delete(member)
@@ -141,19 +148,9 @@ class MemberService:
         await self._access.require(project_id, current_user, Permission.OWNERSHIP_MANAGE)
         if new_owner_user_id == current_user.user_id:
             raise OwnRoleChangeError({"project_id": str(project_id)})
-        new_member = await self.uow.memberships.get_for_update(project_id, new_owner_user_id)
-        if new_member is None:
-            raise MemberNotFoundError(
-                {"project_id": str(project_id), "member_id": str(new_owner_user_id)}
-            )
-        old_member = await self.uow.memberships.get_for_update(project_id, current_user.user_id)
-        if old_member is None:
-            raise MemberNotFoundError(
-                {"project_id": str(project_id), "member_id": str(current_user.user_id)}
-            )
-        project = await self.uow.projects.get(project_id)
-        if project is None:
-            raise MemberNotFoundError({"project_id": str(project_id)})
+        project, old_member, new_member = await self._lock_members(
+            project_id, current_user.user_id, new_owner_user_id, Permission.OWNERSHIP_MANAGE
+        )
         roles = await self.uow.roles.list_all()
         owner_role = next(r for r in roles if r.key == BuiltinRole.OWNER)
         admin_role = next(r for r in roles if r.key == BuiltinRole.ADMIN)
@@ -205,11 +202,27 @@ class MemberService:
                 },
             )
 
-    async def _get_member(self, project_id: UUID, user_id: UUID) -> Membership:
-        member = await self.uow.memberships.get_for_update(project_id, user_id)
+    async def _lock_members(
+        self, project_id: UUID, actor_id: UUID, user_id: UUID, permission: Permission | None
+    ) -> tuple[Project, Membership, Membership]:
+        # Как при удалении: сначала проект, затем участники. Отдельный SELECT
+        # видит начало удаления, даже если FOR UPDATE ждал его фиксации.
+        project = await self.uow.projects.get_for_update(project_id)
+        if project is None or await self.uow.deletions.get_by_id(project_id) is not None:
+            raise ProjectNotFoundError({"project_id": str(project_id)})
+        members = await self.uow.memberships.lock_pair(project_id, actor_id, user_id)
+        actor = members.get(actor_id)
+        if actor is None:
+            raise ProjectNotFoundError({"project_id": str(project_id)})
+        if permission is not None and permission not in actor.role.permissions:
+            raise PermissionDeniedError(
+                {"project_id": str(project_id), "permission": permission.value},
+                {"permission": permission.value},
+            )
+        member = members.get(user_id)
         if member is None:
             raise MemberNotFoundError({"project_id": str(project_id), "member_id": str(user_id)})
-        return member
+        return project, actor, member
 
     async def _keep_an_owner(self, member: Membership) -> None:
         if Permission.OWNERSHIP_MANAGE not in member.role.permissions:

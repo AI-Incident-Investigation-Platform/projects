@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, AsyncSessionTransaction
 
 from src.core.db.models import catalog_guards
 from src.core.db.repositories.api_token import ApiTokenRepository
+from src.core.db.repositories.avatar import AvatarRepository
 from src.core.db.repositories.catalog import (
     ServiceDependencyRepository,
     ServiceHealthRepository,
@@ -45,6 +46,7 @@ class UnitOfWork:
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
+        self.avatars = AvatarRepository(session)
         self.catalog_guards = CatalogGuards(session, catalog_guards)
         self.projects = ProjectRepository(self._session)
         self.config = ProjectConfigRepository(self._session)

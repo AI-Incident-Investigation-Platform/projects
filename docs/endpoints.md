@@ -29,9 +29,9 @@ Gateway ограничивает сервис: 50 запросов/с, burst 100
 | `POST /api/v1/projects` | любой вошедший | `{name, slug, description?}` | `201` `Project`; создатель — owner |
 | `GET /api/v1/projects/{project_id}` | `project.read` | — | `200` `Project` |
 | `PATCH /api/v1/projects/{project_id}` | `project.manage` | `{name?, slug?, description?}` | `200` `Project` |
-| `PUT /api/v1/projects/{project_id}/avatar` | `project.manage` | тело — изображение | `204`; старая картинка удаляется |
+| `PUT /api/v1/projects/{project_id}/avatar` | `project.manage` | обязательный query `body`, тип хранения `image/png` | `204`; старая картинка удаляется |
 | `DELETE /api/v1/projects/{project_id}/avatar` | `project.manage` | — | `204` |
-| `GET /api/v1/projects/{project_id}/avatar` | `project.read` | — | `200` изображение; аватара нет — `404` |
+| `GET /api/v1/projects/{project_id}/avatar` | участник или адресат действующего приглашения | прежний GET, `v` — UUID версии | `200` изображение; нет сессии — `401`; нет доступа, текущей версии или активного проекта — `404` |
 | `GET /api/v1/projects/{project_id}/environments` | `project.read` | `page`, `per_page` | `200` `{items: [Environment], page, per_page, total, pages}` |
 | `POST /api/v1/projects/{project_id}/environments` | `project.manage` | `{name, slug, is_production?}` | `201` `Environment` |
 | `PATCH /api/v1/environments/{environment_id}` | `project.manage` | `{name?, slug?, is_production?}` | `200` `Environment` |
@@ -65,7 +65,8 @@ Gateway ограничивает сервис: 50 запросов/с, burst 100
 | `POST /api/v1/invitations/{invitation_id}/accept` | приглашённый | — | `200` `Invitation`; повтор — тот же ответ |
 | `POST /api/v1/invitations/{invitation_id}/decline` | приглашённый | — | `204`; повтор — тоже `204` |
 
-- `Project` — `{id, name, slug, description, created_at}`.
+- `Project` — `{id, name, slug, description, created_at, avatar_id, avatar_url}`.
+  `avatar_url` — подписанный GET S3 на 300 секунд или `null`.
 - `Environment` — `{id, project_id, name, slug, is_production}`.
 - `Service` — `{id, project_id, environment_id, name, external_names,
   description, repository_url, health_url, created_at}`.
@@ -80,9 +81,10 @@ Gateway ограничивает сервис: 50 запросов/с, burst 100
 - `Role` — `{key, name, permissions}`; `Member` — `{user_id, role,
   joined_at}`. Имя и почту участника фронтенд берёт пачкой из `users`
   (`GET /api/v1/users/lookup`).
-- `Invitation` — `{id, project: {id, name, slug}, user_id, role: {key,
+- `Invitation` — `{id, project: {id, name, slug, avatar_url}, user_id, role: {key,
   name}, invited_by, status, created_at, expires_at, responded_at}`;
   `status` — `pending`, `accepted`, `declined`, `revoked`, `expired`.
+  Ссылка на картинку выдаётся только во входящих адресата, в остальных ответах `null`.
   Приглашение живёт `invitations.ttl_days` (7) дней.
 - Роль назначают и снимают в пределах своих прав: права роли участника и
   новой роли должны быть у назначающего. Свою роль не меняют; последнего

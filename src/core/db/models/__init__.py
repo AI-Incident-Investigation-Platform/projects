@@ -2,6 +2,7 @@ from aiip_kit.catalog_guards import catalog_guard_table
 from aiip_kit.outbox.tables import inbox_table, outbox_table
 
 from src.core.db.models.api_token import ApiToken
+from src.core.db.models.avatar import Avatar, AvatarScan
 from src.core.db.models.base import Base
 from src.core.db.models.deployment import Deployment
 from src.core.db.models.deployment_receipt import DeploymentReceipt
@@ -23,6 +24,8 @@ outbox = outbox_table(Base.metadata)
 
 __all__ = [
     "ApiToken",
+    "Avatar",
+    "AvatarScan",
     "Base",
     "Deployment",
     "DeploymentReceipt",

@@ -110,19 +110,14 @@ class MonitoredServiceRepository(BaseRepository[MonitoredService]):
         )
         return [(service_id, names) for service_id, names in rows.tuples()]
 
-    async def list_all(
-        self, project_id: UUID, environment_id: UUID | None, limit: int
-    ) -> Sequence[MonitoredService]:
-        """Все сервисы проекта или окружения для read-моделей; ограничены лимитом."""
+    async def topology_ids(self, project_id: UUID, limit: int) -> set[UUID]:
         query = (
-            select(MonitoredService)
+            select(MonitoredService.id)
             .where(MonitoredService.project_id == project_id)
             .order_by(MonitoredService.id)
             .limit(limit)
         )
-        if environment_id is not None:
-            query = query.where(MonitoredService.environment_id == environment_id)
-        return (await self._session.scalars(query)).all()
+        return set(await self._session.scalars(query))
 
     async def list_by_ids(
         self, project_id: UUID, environment_id: UUID, service_ids: tuple[UUID, ...]

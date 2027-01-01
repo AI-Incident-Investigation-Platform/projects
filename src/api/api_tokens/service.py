@@ -41,7 +41,9 @@ class ApiTokenService:
         await self._access.require(project_id, current_user, Permission.API_TOKEN_MANAGE)
         if data.expires_at is not None and data.expires_at <= datetime.now(UTC):
             raise ApiTokenExpiryInvalidError({"project_id": str(project_id)})
-        await self.uow.projects.get_for_update(project_id)
+        await self._access.lock_for_write(
+            project_id, current_user, Permission.API_TOKEN_MANAGE, exclusive=True
+        )
         environment = await self.uow.environments.get_by_id(data.environment_id)
         if environment is None or environment.project_id != project_id:
             raise ApiTokenEnvironmentInvalidError(
@@ -77,6 +79,7 @@ class ApiTokenService:
     ) -> None:
         """Отзывает токен; повторный отзыв ничего не меняет. Строка остаётся для истории."""
         await self._access.require(project_id, current_user, Permission.API_TOKEN_MANAGE)
+        await self._access.lock_for_write(project_id, current_user, Permission.API_TOKEN_MANAGE)
         token = await self.uow.api_tokens.get_in_project(project_id, token_id)
         if token is None:
             raise ApiTokenNotFoundError({"token_id": str(token_id)})

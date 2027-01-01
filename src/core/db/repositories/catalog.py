@@ -2,7 +2,7 @@ from collections.abc import Sequence
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import delete, select
+from sqlalchemy import and_, delete, or_, select
 from sqlalchemy.dialects.postgresql import insert
 
 from src.core.db.models.observed_edge import ObservedEdge
@@ -71,26 +71,34 @@ class TopologyRepository(BaseRepository[ObservedEdge]):
         )
         return (await self._session.scalars(query)).all()
 
-    async def upsert_edge(
-        self,
-        project_id: UUID,
-        from_service_id: UUID,
-        to_service_id: UUID,
-        last_observed_at: datetime | None,
+    async def upsert_edges(
+        self, project_id: UUID, edges: dict[tuple[UUID, UUID], datetime | None]
     ) -> None:
-        statement = (
-            insert(ObservedEdge)
-            .values(
-                project_id=project_id,
-                from_service_id=from_service_id,
-                to_service_id=to_service_id,
-                evidence_source="traces",
-                last_observed_at=last_observed_at,
-            )
-            .on_conflict_do_update(
-                index_elements=["from_service_id", "to_service_id", "evidence_source"],
-                set_={"last_observed_at": last_observed_at},
-            )
+        if not edges:
+            return
+        statement = insert(ObservedEdge).values(
+            [
+                {
+                    "project_id": project_id,
+                    "from_service_id": source,
+                    "to_service_id": target,
+                    "evidence_source": "traces",
+                    "last_observed_at": observed,
+                }
+                for (source, target), observed in sorted(edges.items())
+            ]
+        )
+        observed_at = statement.excluded.last_observed_at
+        statement = statement.on_conflict_do_update(
+            index_elements=["from_service_id", "to_service_id", "evidence_source"],
+            set_={"last_observed_at": observed_at},
+            where=and_(
+                observed_at.is_not(None),
+                or_(
+                    ObservedEdge.last_observed_at.is_(None),
+                    ObservedEdge.last_observed_at < observed_at,
+                ),
+            ),
         )
         await self._session.execute(statement)
 
@@ -129,8 +137,17 @@ class ServiceHealthRepository(BaseRepository[ServiceHealth]):
                     "updated_at": updated_at,
                     "expires_at": expires_at,
                 },
-                # опоздавшее наблюдение не перетирает более свежее
-                where=ServiceHealth.updated_at <= updated_at,
+                # При равном времени принимаем уточнения, пропускаем точный повтор.
+                where=and_(
+                    ServiceHealth.updated_at <= updated_at,
+                    or_(
+                        ServiceHealth.updated_at < updated_at,
+                        ServiceHealth.status != status,
+                        ServiceHealth.error_rate_pct.is_distinct_from(error_rate_pct),
+                        ServiceHealth.latency_p95_ms.is_distinct_from(latency_p95_ms),
+                        ServiceHealth.expires_at != expires_at,
+                    ),
+                ),
             )
         )
         await self._session.execute(statement)

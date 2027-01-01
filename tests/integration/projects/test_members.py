@@ -1,16 +1,195 @@
+import asyncio
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid7
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.core.access.service import ProjectAccess
+from src.core.db.db import engine
 from src.core.db.enums import BuiltinRole
-from src.core.db.models import Membership, Role, outbox
+from src.core.db.models import Membership, Project, Role, outbox
+from src.core.project_deletion import ProjectCleanup
+from src.core.security.dto import CurrentUser
+from src.main import container
 from tests.integration.conftest import Mailbox, SignIn, UsersDirectory
 from tests.integration.projects.test_projects import create_project
 from tests.support.members import add_member
+
+
+@pytest.mark.case(id="MEMBER-016")
+@pytest.mark.parametrize("operation", ["transfer", "change", "remove", "leave", "cascade"])
+async def test_member_write_after_deletion(
+    client: AsyncClient,
+    sign_in: SignIn,
+    db: AsyncSession,
+    mailbox: Mailbox,
+    users: UsersDirectory,
+    monkeypatch: pytest.MonkeyPatch,
+    operation: str,
+) -> None:
+    owner, admin = await sign_in(), await sign_in()
+    users.add(admin.user_id, "admin")
+    users.add(owner.user_id, "owner")
+    project = await create_project(client, owner.headers, "shop")
+    pid = UUID(project["id"])
+    base = f"/api/v1/projects/{pid}"
+    await add_member(db, project["id"], admin.user_id, BuiltinRole.ADMIN)
+    version = select(Project.acl_version).where(Project.id == pid)
+    roles = select(Membership.user_id, Membership.role_id).where(Membership.project_id == pid)
+    before = await db.scalar(version)
+    assert before is not None
+    original = set(await db.execute(roles))
+    checked, resume = asyncio.Event(), asyncio.Event()
+    permissions = ProjectAccess.member_permissions
+
+    async def pause(access: ProjectAccess, project_id: UUID, user: CurrentUser) -> frozenset[str]:
+        result = await permissions(access, project_id, user)
+        checked.set()
+        await resume.wait()
+        return result
+
+    monkeypatch.setattr(ProjectAccess, "member_permissions", pause)
+    path = f"{base}/members/{admin.user_id}"
+    if operation in ("transfer", "cascade"):
+        write = client.post(
+            f"{base}/transfer",
+            json={"new_owner_user_id": str(admin.user_id)},
+            headers=owner.headers,
+        )
+    elif operation == "change":
+        write = client.patch(path, json={"role": "viewer"}, headers=owner.headers)
+    else:
+        write = client.delete(
+            path, headers=admin.headers if operation == "leave" else owner.headers
+        )
+    async with asyncio.timeout(10), asyncio.TaskGroup() as group:
+        pending = group.create_task(write)
+        await checked.wait()
+        deletion = await client.request(
+            "DELETE", base, json={"confirm_slug": "shop"}, headers=owner.headers
+        )
+        assert deletion.status_code == 202
+        if operation == "cascade":
+            state = deletion.json()
+            for item in state["participants"]:
+                async with container() as scope:
+                    cleanup = await scope.get(ProjectCleanup)
+                    await cleanup.accept(pid, state["lifecycle_version"], item["service"])
+        resume.set()
+    after = await db.scalar(version)
+    remaining = set(await db.execute(roles))
+    cascade = operation == "cascade"
+    assert (
+        pending.result().status_code,
+        None if after is None else after - before,
+        remaining == (set() if cascade else original),
+        await mailbox.is_empty(),
+    ) == (404, None if cascade else 1, True, True)
+    assert pending.result().json()["error"]["code"] == "project.not_found"
+    removed = select(outbox.c.message_id).where(outbox.c.body["type"].astext == "member.removed")
+    assert await db.scalar(removed) is None
+
+
+@pytest.mark.case(id="MEMBER-017")
+async def test_transfer_before_deletion(
+    client: AsyncClient, sign_in: SignIn, db: AsyncSession, users: UsersDirectory
+) -> None:
+    owner, admin = await sign_in(), await sign_in()
+    project = await create_project(client, owner.headers, "shop")
+    other = await create_project(client, owner.headers, "other")
+    pid = UUID(project["id"])
+    base = f"/api/v1/projects/{pid}"
+    for item in (project, other):
+        await add_member(db, item["id"], admin.user_id, BuiltinRole.ADMIN)
+    await db.execute(select(Membership).where(Membership.project_id == pid).with_for_update())
+    members, deleting = asyncio.Event(), asyncio.Event()
+
+    def observe(_conn: object, _cursor: object, statement: str, *args: object) -> None:
+        if "FOR UPDATE" in statement:
+            if "FROM memberships" in statement:
+                members.set()
+            elif "FROM projects" in statement and members.is_set():
+                deleting.set()
+
+    event.listen(engine.sync_engine, "before_cursor_execute", observe)
+    try:
+        async with asyncio.timeout(10), asyncio.TaskGroup() as group:
+            transfer = group.create_task(
+                client.post(
+                    f"{base}/transfer",
+                    json={"new_owner_user_id": str(admin.user_id)},
+                    headers=owner.headers,
+                )
+            )
+            await members.wait()
+            deletion = group.create_task(
+                client.request("DELETE", base, json={"confirm_slug": "shop"}, headers=owner.headers)
+            )
+            await deleting.wait()
+            independent = await client.patch(
+                f"/api/v1/projects/{other['id']}/members/{admin.user_id}",
+                json={"role": "viewer"},
+                headers=owner.headers,
+            )
+            await db.commit()
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", observe)
+    assert independent.status_code == 200
+    assert transfer.result().status_code == 204
+    assert deletion.result().status_code == 403
+    current = await client.get(f"{base}/my-permissions", headers=admin.headers)
+    assert current.json()["role"] == "owner"
+
+
+@pytest.mark.case(id="MEMBER-015")
+async def test_two_transfers_from_one_owner(
+    client: AsyncClient, sign_in: SignIn, db: AsyncSession, users: UsersDirectory
+) -> None:
+    owner = await sign_in()
+    project = await create_project(client, owner.headers, "shop")
+    base = f"/api/v1/projects/{project['id']}"
+    candidates = [uuid7(), uuid7()]
+    for candidate in candidates:
+        await add_member(db, project["id"], candidate, BuiltinRole.ADMIN)
+    before = (await client.get(f"{base}/my-permissions", headers=owner.headers)).json()
+    await db.execute(select(Project).where(Project.id == UUID(project["id"])).with_for_update())
+    waiting = asyncio.Event()
+    attempts = 0
+
+    def observe(_conn: object, _cursor: object, statement: str, *args: object) -> None:
+        nonlocal attempts
+        if "FROM projects" in statement and "FOR UPDATE" in statement:
+            attempts += 1
+            if attempts == 2:
+                waiting.set()
+
+    event.listen(engine.sync_engine, "before_cursor_execute", observe)
+    try:
+        async with asyncio.timeout(10), asyncio.TaskGroup() as group:
+            tasks = [
+                group.create_task(
+                    client.post(
+                        f"{base}/transfer",
+                        json={"new_owner_user_id": str(candidate)},
+                        headers=owner.headers,
+                    )
+                )
+                for candidate in candidates
+            ]
+            await waiting.wait()
+            await db.commit()
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", observe)
+    statuses = [task.result().status_code for task in tasks]
+    assert sorted(statuses) == [204, 403]
+    members = (await client.get(f"{base}/members", headers=owner.headers)).json()
+    owners = [row["user_id"] for row in members["items"] if row["role"]["key"] == "owner"]
+    assert owners == [str(candidates[statuses.index(204)])]
+    after = (await client.get(f"{base}/my-permissions", headers=owner.headers)).json()
+    assert after["acl_version"] == before["acl_version"] + 1
 
 
 @pytest.mark.case(id="MEMBER-014")

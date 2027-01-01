@@ -54,8 +54,17 @@ async def run_consumers(container: AsyncContainer, stop: asyncio.Event) -> None:
 async def run_cleanup_maintenance(
     container: AsyncContainer, stop: asyncio.Event, wake: asyncio.Event
 ) -> None:
+    busy_delay = 0.0
+
     async def process() -> float | None:
+        nonlocal busy_delay
         async with container() as scope:
-            return await (await scope.get(ProjectCleanup)).maintain()
+            delay = await (await scope.get(ProjectCleanup)).maintain()
+        if delay == "busy":
+            # SKIP LOCKED пропустил строки, а rollback не пришлёт уведомление.
+            busy_delay = min(0.1, busy_delay * 2) if busy_delay else 0.01
+            return busy_delay
+        busy_delay = 0.0
+        return delay
 
     await run_scheduled(stop, wake, process)

@@ -14,6 +14,7 @@ class TokenUsageService:
         Идемпотентность — в самой операции (`greatest`), поэтому inbox по
         `message_id` не нужен. Неизвестный или удалённый токен пропускается.
         """
-        for item in sorted(data.items, key=lambda usage: usage.token_id):
-            await self.uow.api_tokens.mark_used(item.token_id, item.last_used_at)
+        await self.uow.api_tokens.mark_used(
+            [(item.token_id, item.last_used_at) for item in data.items]
+        )
         await self.uow.commit()
