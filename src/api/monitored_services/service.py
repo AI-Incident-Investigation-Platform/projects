@@ -193,6 +193,9 @@ class MonitoredServiceService:
         service = await self._load(current_user, service_id, Permission.PROJECT_MANAGE)
         if service_id == to_service_id:
             raise DependencyInvalidError({"from_service_id": str(service_id)})
+        await self._access.lock_for_write(
+            service.project_id, current_user, Permission.PROJECT_MANAGE
+        )
         target = await self.uow.services.get_by_id(to_service_id)
         if target is None or target.project_id != service.project_id:
             raise DependencyInvalidError({"to_service_id": str(to_service_id)})
@@ -202,7 +205,10 @@ class MonitoredServiceService:
     async def delete_dependency(
         self, current_user: CurrentUser, service_id: UUID, to_service_id: UUID
     ) -> None:
-        await self._load(current_user, service_id, Permission.PROJECT_MANAGE)
+        service = await self._load(current_user, service_id, Permission.PROJECT_MANAGE)
+        await self._access.lock_for_write(
+            service.project_id, current_user, Permission.PROJECT_MANAGE
+        )
         await self.uow.dependencies.delete(service_id, to_service_id, None)
         await self.uow.commit()
 

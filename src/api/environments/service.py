@@ -45,6 +45,7 @@ class EnvironmentService:
         self, current_user: CurrentUser, project_id: UUID, data: EnvironmentInput
     ) -> EnvironmentDTO:
         await self._access.require(project_id, current_user, Permission.PROJECT_MANAGE)
+        await self._access.lock_for_write(project_id, current_user, Permission.PROJECT_MANAGE)
         environment = Environment(
             project_id=project_id,
             name=data.name,
@@ -67,9 +68,15 @@ class EnvironmentService:
             await self._access.require(
                 environment.project_id, current_user, Permission.PROJECT_MANAGE
             )
+            await self._access.lock_for_write(
+                environment.project_id, current_user, Permission.PROJECT_MANAGE
+            )
         except ProjectNotFoundError as exc:
             # не участник не узнаёт, что окружение существует
             raise EnvironmentNotFoundError({"environment_id": str(environment_id)}) from exc
+        environment = await self.uow.environments.get_for_update(environment_id)
+        if environment is None:
+            raise EnvironmentNotFoundError({"environment_id": str(environment_id)})
         if changes.name is not None:
             environment.name = changes.name
         if changes.slug is not None:
@@ -98,8 +105,12 @@ class EnvironmentService:
             )
         if await self._references.has_connector(current_user, project_id, environment_id):
             raise EnvironmentHasIntegrationsError({"environment_id": str(environment_id)})
-        if await self.uow.projects.get_for_update(project_id) is None:
-            raise EnvironmentNotFoundError({"environment_id": str(environment_id)})
+        try:
+            await self._access.lock_for_write(
+                project_id, current_user, Permission.PROJECT_MANAGE, exclusive=True
+            )
+        except ProjectNotFoundError as exc:
+            raise EnvironmentNotFoundError({"environment_id": str(environment_id)}) from exc
         if not await self.uow.catalog_guards.unchanged(project_id, "environment", snapshot):
             raise ReferencesUnavailableError()
         environment = await self.uow.environments.get_for_update(environment_id)
@@ -116,8 +127,7 @@ class EnvironmentService:
         hashes = await self.uow.api_tokens.hashes_for_environment(environment_id)
         await self.uow.environments.delete(environment)
         await self.uow.commit()
-        for token_hash in hashes:
-            await self._cache.invalidate_deleted(token_hash)
+        await self._cache.invalidate_deleted(hashes)
 
     async def _flush_unique_slug(self, slug: str) -> None:
         try:
