@@ -64,7 +64,7 @@ spec:
               sleep:
                 seconds: 5
           resources:
-            requests: { cpu: 100m, memory: 160Mi }
+            requests: { cpu: 175m, memory: 176Mi }
             limits: { cpu: 500m, memory: 256Mi }
           securityContext:
             allowPrivilegeEscalation: false
