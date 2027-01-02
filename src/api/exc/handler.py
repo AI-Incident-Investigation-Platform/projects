@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from functools import partial
 from http import HTTPStatus
 
+from aiip_kit.rate_limit import BudgetError
 from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
@@ -40,6 +41,11 @@ log = logging.getLogger(__name__)
 class ApiErrorHandler:
     @staticmethod
     def register(app: FastAPI) -> None:
+        @app.exception_handler(BudgetError)
+        async def budget(request: Request, exc: BudgetError) -> JSONResponse:
+            request_id = str((log_context.get() or {}).get("trace_id", get_trace_id()))
+            return JSONResponse(exc.body(request_id), exc.status, exc.headers)
+
         app.add_exception_handler(AppError, ApiErrorHandler.handle_app_error)
         app.add_exception_handler(RequestValidationError, ApiErrorHandler.handle_validation_error)
         app.add_exception_handler(StarletteHTTPException, ApiErrorHandler.handle_http_exception)
