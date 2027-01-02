@@ -31,8 +31,10 @@ class AccessProvider(Provider):
         return DragonflyAccessChecker(redis, acl, session_prefix=cfg.auth.session_key_prefix)
 
     @provide(scope=Scope.APP)
-    def get_service_token_verifier(self, signing_keys: SigningKeys) -> ServiceTokenVerifier:
+    def get_service_token_verifier(
+        self, signing_keys: SigningKeys, redis: Redis
+    ) -> ServiceTokenVerifier:
         # служебный токен auth подписан тем же ключом, что и пользовательский: JWKS общий
         return JwtServiceTokenVerifier(
-            signing_keys, audience=cfg.service.name, issuer=cfg.auth.issuer
+            signing_keys, audience=cfg.service.name, issuer=cfg.auth.issuer, redis=redis
         )

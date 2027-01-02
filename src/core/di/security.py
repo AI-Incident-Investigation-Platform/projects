@@ -1,5 +1,7 @@
+from aiip_kit.rate_limit import charge_user
 from dishka import Provider, Scope, provide
 from fastapi import Request
+from redis.asyncio import Redis
 
 from src.core.security.authenticator import SessionAuthenticator
 from src.core.security.dto import CurrentUser
@@ -15,8 +17,10 @@ class SecurityProvider(Provider):
 
     @provide(scope=Scope.REQUEST)
     async def get_current_user(
-        self, request: Request, authenticator: SessionAuthenticator
+        self, request: Request, authenticator: SessionAuthenticator, redis: Redis
     ) -> CurrentUser:
-        return await authenticator.authenticate(
+        user = await authenticator.authenticate(
             request.headers.get("authorization"), request.cookies.get(AuthCookie.ACCESS_TOKEN)
         )
+        await charge_user(redis, user.user_id, request.method, request.scope["route"].path)
+        return user

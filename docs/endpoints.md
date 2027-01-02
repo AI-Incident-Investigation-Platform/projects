@@ -7,7 +7,9 @@ pубликуются. Контракт —
 `contracts/openapi/main-public.openapi.yaml` и `contracts/AUTH_BOUNDARY.md`
 в репозитории `docs`.
 
-Gateway ограничивает сервис: 50 запросов/с, burst 100. Сверх предела
+Gateway ограничивает сервис: 200 запросов/с на IP, burst 400.
+Сверх бюджета пользователя или сервиса — `429 rate_limited` с `Retry-After`
+в секундах, при отказе лимитера — `503 dependency_unavailable`. Сверх предела
 одновременных запросов пода (`service.max_concurrent_requests`, 64) сервис
 отвечает `503` с `Retry-After`.
 

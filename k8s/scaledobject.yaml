@@ -34,7 +34,7 @@ spec:
       metadata:
         serverAddress: http://prometheus.infra:9090
         query: sum(rate(process_cpu_seconds_total{namespace="apps",app="projects"}[15s]))
-        threshold: "0.5"
+        threshold: "0.12"
         ignoreNullValues: "false"
     - type: prometheus
       name: saturation
@@ -47,4 +47,4 @@ spec:
     - type: cpu
       metricType: AverageValue
       metadata:
-        value: 500m
+        value: 120m

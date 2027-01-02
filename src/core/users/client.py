@@ -2,6 +2,7 @@ from collections.abc import Collection
 from uuid import UUID
 
 import httpx
+from aiip_kit.rate_limit import check_user_budget
 
 from src.core.config import cfg
 from src.core.users.exc import UsersBadResponseError, UsersUnavailableError
@@ -21,6 +22,7 @@ class UsersClient:
             )
         except httpx.HTTPError as exc:
             raise UsersUnavailableError({"url": cfg.users.url}) from exc
+        check_user_budget(response)
         if response.is_server_error:
             raise UsersUnavailableError({"status": response.status_code})
         if response.status_code != httpx.codes.OK:
